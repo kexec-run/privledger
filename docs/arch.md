@@ -123,7 +123,7 @@ Metadata exists only if a media artifact exists and metadata validation succeeds
 These invariants describe boundaries that should remain true as the project evolves.
 
 - A1: The filesystem is authoritative for capture classification; recorder exit status is advisory.
-- A2: A session has one timestamp and at most one final media artifact.
+- A2: A session has one timestamp and at most one final media artifact. Its id is the UTC minute (`YYYY-MM-DD-HHMM`), or the UTC second (`YYYY-MM-DD-HHMMSS`) when files for that minute already exist. A new session never reuses an existing id.
 - A3: Metadata is written only after media artifact classification succeeds.
 - A4: Media artifacts are not deleted when metadata validation or writing fails.
 - A5: `metadata/writer.py` owns the atomic JSON write primitive used by production metadata write paths.
@@ -140,6 +140,7 @@ These invariants describe boundaries that should remain true as the project evol
 | Successful capture | `TS.mkv` | written as `basic` | `0` |
 | Degraded capture after start | `TS.mkv.bad.mkv` | written as `bad` | non-zero |
 | Preflight failure | none | none | non-zero |
+| Minute and second ids both already used | earlier files unchanged | earlier files unchanged | `1` |
 | Both good and bad artifacts exist | both | none | `2` |
 | Metadata validation/write failure | media artifact remains | none | `1` |
 

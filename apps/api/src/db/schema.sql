@@ -46,9 +46,11 @@ CREATE INDEX IF NOT EXISTS idx_recordings_metadata_quality ON recordings(metadat
 CREATE INDEX IF NOT EXISTS idx_recordings_has_transcript ON recordings(has_transcript);
 CREATE INDEX IF NOT EXISTS idx_recordings_index_status ON recordings(index_status);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS recordings_fts USING fts5(
+-- Recreated on every open: refreshIndex refills it, and indexes made by older
+-- versions have a table that cannot return the id of a match.
+DROP TABLE IF EXISTS recordings_fts;
+CREATE VIRTUAL TABLE recordings_fts USING fts5(
   id UNINDEXED,
   full_text,
-  text_preview,
-  content=''
+  text_preview
 );

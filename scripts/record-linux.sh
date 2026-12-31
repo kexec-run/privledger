@@ -8,8 +8,10 @@ set -x
 
 FF_PID=""
 STOP_SENT=""
+WAIT_INTERRUPTED=""
 
 on_int() {
+  WAIT_INTERRUPTED=1
   # Idempotence guard — ensures exactly one graceful stop is issued
   if [[ -n "${STOP_SENT}" ]]; then return; fi
   STOP_SENT=1
@@ -43,6 +45,7 @@ mkdir -p "${LOG_DIR}"
 
 TIMESTAMP="${TIMESTAMP:?TIMESTAMP not set}"
 OUT_FILE="${VLOG_DIR}/${TIMESTAMP}.mkv"
+BAD_FILE="${OUT_FILE}.bad.mkv"
 TMP_FILE="${OUT_FILE}.tmp.$$"
 LOG_FILE="${LOG_DIR}/${TIMESTAMP}-record.log"
 
@@ -54,12 +57,11 @@ echo "[record] Starting capture at ${TIMESTAMP}" | tee -a "${LOG_FILE}"
 
 finalize_bad() {
   local reason="$1"
-  local bad_file="${OUT_FILE}.bad.mkv"
 
   echo "[record] Marking recording bad: ${reason}" | tee -a "${LOG_FILE}"
 
   if [[ -f "${TMP_FILE}" ]]; then
-    mv "${TMP_FILE}" "${bad_file}" || true
+    mv "${TMP_FILE}" "${BAD_FILE}" || true
   fi
 
   exit 1
@@ -84,6 +86,11 @@ if ! pactl list short sources | grep -q "${AUDIO_SRC}"; then
   exit 1
 fi
 
+if [[ -f "${OUT_FILE}" || -f "${BAD_FILE}" ]]; then
+  echo "[record] ERROR: output artifact already exists for ${TIMESTAMP}" | tee -a "${LOG_FILE}"
+  exit 1
+fi
+
 ###############################################################################
 # Run ffmpeg (background, supervised)
 ###############################################################################
@@ -104,9 +111,15 @@ FF_PID=$!
 # Wait safely (protect against set -e)
 ###############################################################################
 
+# A trapped signal makes wait return before ffmpeg has exited. Wait again so the
+# file is finalized and FF_EXIT is ffmpeg's own status, not the signal's.
 set +e
-wait "${FF_PID}"
-FF_EXIT=$?
+while true; do
+  WAIT_INTERRUPTED=""
+  wait "${FF_PID}"
+  FF_EXIT=$?
+  if [[ -z "${WAIT_INTERRUPTED}" ]]; then break; fi
+done
 set -e
 
 ###############################################################################

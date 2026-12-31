@@ -155,6 +155,17 @@ def handle_signal(signum, frame):
             pass
 
 
+def allocate_session_id(now: datetime) -> str | None:
+    """Return an id no existing file uses, adding seconds if the minute is taken."""
+    vlog_dir = ROOT_DIR / "vlog"
+    for id_format in ("%Y-%m-%d-%H%M", "%Y-%m-%d-%H%M%S"):
+        session_id = now.strftime(id_format)
+        # Matches media, metadata, and a capture still being written.
+        if not any(vlog_dir.glob(f"{session_id}.*")):
+            return session_id
+    return None
+
+
 def classify_artifact(config: RecorderConfig, timestamp: str):
     good_path = ROOT_DIR / "vlog" / f"{timestamp}{config.good_suffix}"
     bad_path = ROOT_DIR / "vlog" / f"{timestamp}{config.bad_suffix}"
@@ -208,7 +219,13 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
         sys.exit(1)
 
     now = datetime.now(timezone.utc)
-    timestamp = now.strftime("%Y-%m-%d-%H%M")
+    timestamp = allocate_session_id(now)
+    if timestamp is None:
+        print(
+            f"[{config.name}] ERROR: a recording already exists for this second",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     timestamp_utc_iso = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     timestamp_local_iso = now.astimezone().replace(microsecond=0).isoformat()
     env["TIMESTAMP"] = timestamp

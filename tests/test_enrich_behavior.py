@@ -424,3 +424,19 @@ class TestEnrichmentContract:
         selected = enrich.resolve_tag_input("chroes", ["chores", "chroesx"])
 
         assert selected == "chores"
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "TS",
+        "TS.json",
+        "vlog/TS.json",
+        "vlog/TS.mkv",
+        "vlog/TS.mkv.bad.mkv",
+        "vlog/TS.mov",
+        "vlog/TS.mov.bad.mov",
+    ],
+)
+def test_every_session_filename_resolves_to_its_timestamp(argument):
+    assert enrich.resolve_timestamp(argument) == "TS"

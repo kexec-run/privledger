@@ -30,6 +30,13 @@ The dev server listens on `127.0.0.1:4577` by default.
 
 Command overrides are whitespace-split and executed directly, not through a shell. The API reads Python configuration and artifacts from `PRIVLEDGER_ROOT`; the SQLite path can be overridden independently.
 
+## Access
+
+The API has no login, so it refuses requests that come from other websites with `403`:
+
+- `Host` must be `localhost`, an IP address, or the `PRIVLEDGER_API_HOST` value.
+- `Origin`, when a browser sends it, must be a loopback address or have the same hostname as `Host`. Ports are not compared, so other apps on this machine are trusted.
+
 ## Main Endpoints
 
 ```text
@@ -65,6 +72,10 @@ q=FTS_QUERY
 limit=1..200
 offset=0+
 ```
+
+`q` searches transcript text using SQLite FTS5 query syntax.
+
+`GET /api/recordings/:id/media` supports single byte ranges, so players can seek.
 
 ## Response Shape
 

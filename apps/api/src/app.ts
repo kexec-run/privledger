@@ -28,7 +28,9 @@ import {
   startRecording,
   stopRecording,
 } from "./recordings/recorderProcess.js";
+import { mediaContentType, parseByteRange } from "./recordings/mediaRange.js";
 import { ensureThumbnail, getMediaInfo } from "./recordings/thumbnails.js";
+import { rejectForeignRequest } from "./security/localAccess.js";
 import { transcribeMissing } from "./transcripts/service.js";
 
 type RecordingGuideSection = {
@@ -156,6 +158,13 @@ export function buildApp(options: { config?: AppConfig; db?: Database } = {}) {
   refreshIndex(db, config);
   const app = Fastify({ logger: true });
 
+  app.addHook("onRequest", async (request, reply) => {
+    const reason = rejectForeignRequest(request.headers, config.host);
+    if (reason) {
+      return reply.code(403).send({ error: reason });
+    }
+  });
+
   app.get("/api/health", async () => ({ ok: true }));
 
   app.get("/api/status", async () => ({
@@ -258,7 +267,25 @@ export function buildApp(options: { config?: AppConfig; db?: Database } = {}) {
     if (!row?.media_path || !fs.existsSync(row.media_path)) {
       return reply.code(404).send({ error: "media not found" });
     }
-    return reply.send(fs.createReadStream(row.media_path));
+    const { size } = fs.statSync(row.media_path);
+    const range = parseByteRange(request.headers.range, size);
+    reply.header("Accept-Ranges", "bytes");
+    if (range === "unsatisfiable") {
+      return reply
+        .code(416)
+        .header("Content-Range", `bytes */${size}`)
+        .send({ error: "requested range is outside the file" });
+    }
+    reply.header("Content-Type", mediaContentType(row.media_path));
+    if (!range) {
+      reply.header("Content-Length", size);
+      return reply.send(fs.createReadStream(row.media_path));
+    }
+    reply
+      .code(206)
+      .header("Content-Range", `bytes ${range.start}-${range.end}/${size}`)
+      .header("Content-Length", range.end - range.start + 1);
+    return reply.send(fs.createReadStream(row.media_path, range));
   });
 
   app.get("/api/recordings/:id/thumbnail", async (request, reply) => {

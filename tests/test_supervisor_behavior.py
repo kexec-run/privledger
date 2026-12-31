@@ -26,11 +26,14 @@ def run_supervisor(
     writer=None,
     config=None,
     enrich_after_record=False,
+    existing_files=(),
 ):
     vlog_dir = tmp_path / "vlog"
     scripts_dir = tmp_path / "scripts"
     vlog_dir.mkdir()
     scripts_dir.mkdir()
+    for name in existing_files:
+        (vlog_dir / name).write_text("earlier session")
     if config is None:
         record_script = scripts_dir / "record-linux.sh"
         config = privledger.RecorderConfig(
@@ -255,6 +258,53 @@ class TestSupervisorRecordingMatrix:
         assert code == 0
         assert data["media_file"] == "2026-05-24-0630.mov"
         assert data["metadata_quality"] == "basic"
+
+
+class TestSessionIdentity:
+    @pytest.mark.parametrize(
+        "existing",
+        [
+            "2026-05-24-0630.mkv",
+            "2026-05-24-0630.mkv.bad.mkv",
+            "2026-05-24-0630.mov",
+            "2026-05-24-0630.json",
+            "2026-05-24-0630.mkv.tmp.4242",
+        ],
+    )
+    def test_second_session_in_a_minute_keeps_both(
+        self, monkeypatch, tmp_path, existing
+    ):
+        code, vlog_dir = run_supervisor(
+            monkeypatch,
+            tmp_path,
+            artifact="good",
+            recorder_exit=0,
+            existing_files=(existing,),
+        )
+
+        data = json.loads((vlog_dir / "2026-05-24-063000.json").read_text())
+
+        assert code == 0
+        assert data["id"] == "2026-05-24-063000"
+        assert data["media_file"] == "2026-05-24-063000.mkv"
+        assert (vlog_dir / existing).read_text() == "earlier session"
+
+    def test_second_session_in_a_second_is_refused(self, monkeypatch, tmp_path):
+        existing = ("2026-05-24-0630.mkv", "2026-05-24-063000.mkv")
+
+        code, vlog_dir = run_supervisor(
+            monkeypatch,
+            tmp_path,
+            artifact="good",
+            recorder_exit=0,
+            existing_files=existing,
+        )
+
+        assert code == 1
+        assert sorted(path.name for path in vlog_dir.iterdir()) == sorted(existing)
+        assert all(
+            (vlog_dir / name).read_text() == "earlier session" for name in existing
+        )
 
 
 class TestPlatformSelection:

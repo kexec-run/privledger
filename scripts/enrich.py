@@ -79,7 +79,7 @@ def resolve_timestamp(input_path: str) -> str:
     """Extract timestamp from any accepted input form."""
     name = Path(input_path).name
     # Strip known suffixes
-    for suffix in (".mkv.bad.mkv", ".mkv", ".json"):
+    for suffix in (".mkv.bad.mkv", ".mov.bad.mov", ".mkv", ".mov", ".json"):
         if name.endswith(suffix):
             name = name[: -len(suffix)]
             break
@@ -611,7 +611,7 @@ def run_direct_json(ts: str, meta_path: Path, original: dict):
 def main():
     if len(sys.argv) < 2:
         print(
-            "Usage: enrich.py [--describe|--json] <vlog/TS.mkv | vlog/TS.json | TS>",
+            "Usage: enrich.py [--describe|--json] <vlog/TS.mkv | vlog/TS.mov | vlog/TS.json | TS>",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -623,7 +623,7 @@ def main():
         args = args[1:]
     if not args:
         print(
-            "Usage: enrich.py [--describe|--json] <vlog/TS.mkv | vlog/TS.json | TS>",
+            "Usage: enrich.py [--describe|--json] <vlog/TS.mkv | vlog/TS.mov | vlog/TS.json | TS>",
             file=sys.stderr,
         )
         sys.exit(1)

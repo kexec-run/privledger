@@ -12,6 +12,8 @@ Source: `docs/arch.md` failure matrix and `docs/operations.md` macOS mock constr
 | Degraded capture writes bad metadata | Recorder exits non-zero; only `TS.mkv.bad.mkv` exists | Recorder exits non-zero; no artifact exists | Bad artifact writes `metadata_quality=bad` and exits non-zero; no-artifact case writes no metadata |
 | Filesystem is authoritative | Recorder exit code conflicts with artifact state | Exit code alone implies success/failure without matching file | Classification follows files, not exit code |
 | Good and bad artifacts are mutually exclusive | Exactly one media artifact exists | Both `TS.mkv` and `TS.mkv.bad.mkv` exist | Both-artifacts case writes no metadata and exits `2` |
+| Sessions never share an id | Second session in a minute gets an id with seconds | Minute and second ids are both used | Earlier media and metadata are unchanged; the refused session writes nothing |
+| Linux stop waits for ffmpeg | ffmpeg finishes writing after SIGINT and exits cleanly | ffmpeg fails while finishing | Artifact is complete when the script exits; ffmpeg's own exit status decides good or bad |
 | Metadata failure does not delete media | Media artifact exists; metadata write succeeds | Media artifact exists; metadata validation/write fails | Media remains; final `TS.json` is absent or unchanged |
 
 ## Metadata / Schema

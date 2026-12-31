@@ -190,7 +190,6 @@ function upsertRecording(db: Database, row: IndexedRecording): void {
     Object.fromEntries(columns.map((column) => [`$${column}`, row[column]])),
   );
 
-  db.prepare("DELETE FROM recordings_fts WHERE id = ?").run(row.id);
   if (row.full_text || row.text_preview) {
     db.prepare(
       "INSERT INTO recordings_fts (id, full_text, text_preview) VALUES (?, ?, ?)",
@@ -213,6 +212,7 @@ export function refreshIndex(db: Database, config: AppConfig): RefreshSummary {
 
   db.exec("BEGIN");
   try {
+    db.exec("DELETE FROM recordings_fts");
     for (const metadataPath of metadataFiles) {
       let row: IndexedRecording;
       try {
@@ -235,7 +235,6 @@ export function refreshIndex(db: Database, config: AppConfig): RefreshSummary {
     for (const row of existing) {
       if (!seenIds.has(row.id)) {
         db.prepare("DELETE FROM recordings WHERE id = ?").run(row.id);
-        db.prepare("DELETE FROM recordings_fts WHERE id = ?").run(row.id);
       }
     }
     db.exec("COMMIT");

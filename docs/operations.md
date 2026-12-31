@@ -70,7 +70,7 @@ uv run ruff check .
 
 ## Recording Output
 
-Recording writes to `vlog/`. Possible media outcomes include `TS.mkv`, `TS.mov`, their `.bad` variants, or no media artifact. Metadata is written as `vlog/TS.json`; transcripts are stored under `vlog/transcripts/`. These files are durable source data. Logs under `logs/` and the SQLite database/thumbnails under `.privledger/` are derived or disposable.
+Recording writes to `vlog/`. `TS` is the UTC start time, `YYYY-MM-DD-HHMM`; a second recording started in the same minute uses `YYYY-MM-DD-HHMMSS`, so both are kept. Possible media outcomes include `TS.mkv`, `TS.mov`, their `.bad` variants, or no media artifact. Metadata is written as `vlog/TS.json`; transcripts are stored under `vlog/transcripts/`. These files are durable source data. Logs under `logs/` and the SQLite database/thumbnails under `.privledger/` are derived or disposable.
 
 ## Camera Test Constraint
 
