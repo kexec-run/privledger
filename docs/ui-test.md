@@ -28,6 +28,8 @@ This document lists the current web UI surfaces and the browser checks to run wi
 | Recording guide accordion | Expands/collapses questions. | In prepare mode, click guide sections; assert one/none expanded, smooth state change, and original order preserved. |
 | Start recording | Starts recorder only from prepare mode. | With fake recorder, click `Start recording`; assert API state becomes `recording`, timer appears, and `Stop recording` appears. |
 | Stop recording | Stops recorder and opens enrichment. | With fake recorder, click `Stop recording`; assert saving state, refreshed index, selected latest recording, and enrichment dialog. |
+| Failed recording | Shows why the recorder ended and opens no entry. | With the fake recorder failing at start, assert `Recording failed`, the recorder's reason, and no enrichment form. |
+| Recorder ends by itself | Opens the entry it saved, with a notice. | With the fake recorder ending early, assert the notice, that no earlier values appear in the form, and that saving changes only the new entry. |
 | Session enrichment dialog | Adds metadata after recording. | After fake stop, assert enrichment form renders; test `Enrich later` closes dialog and manual enrichment can reopen from inspector. |
 | Console/runtime health | No browser runtime errors. | For every flow, collect console warnings/errors and fail on relevant app errors. |
 
@@ -61,6 +63,8 @@ This document lists the current web UI surfaces and the browser checks to run wi
    - Uses fake recorder only.
    - `Start recording` calls API.
    - `Stop recording` opens session enrichment.
+   - A recorder that fails to start shows its reason and never opens an earlier entry.
+   - A recorder that ends by itself opens the entry it saved.
    - Real camera is not touched.
    - Test-created fake `vlog/e2e-fake-*.json` and `.mov` artifacts are deleted after the run and `/api/index/refresh` is called.
 

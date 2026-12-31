@@ -10,6 +10,7 @@ import {
   baseMetadata,
   createTestContext,
   transcriptPayload,
+  waitFor,
   writeJson,
 } from "./helpers.js";
 
@@ -692,5 +693,98 @@ test("media endpoint serves byte ranges so players can seek", async () => {
     assert.equal(outside.statusCode, 416, range);
     assert.equal(outside.headers["content-range"], `bytes */${length}`);
   }
+  await app.close();
+});
+
+function writeFakeRecorder(repoRoot: string, vlogDir: string, body: string[]) {
+  const script = path.join(repoRoot, "scripts", "fake-recorder.py");
+  fs.writeFileSync(
+    script,
+    [
+      "import json, pathlib, signal, sys, time",
+      `vlog = pathlib.Path(${JSON.stringify(vlogDir)})`,
+      "def save(ts):",
+      "    (vlog / f'{ts}.json').write_text(json.dumps({'id': ts, 'timestamp_utc': '2026-06-29T04:40:00Z', 'schema_version': 1, 'pipeline_version': '0.1.0', 'metadata_quality': 'basic', 'media_file': f'{ts}.mov', 'tags': []}))",
+      "    print(f'[fake] Metadata written -> {ts}.json', flush=True)",
+      ...body,
+      "",
+    ].join("\n"),
+  );
+  return ["python3", script];
+}
+
+test("a session that saved nothing never returns an earlier entry", async () => {
+  const failures = [
+    {
+      name: "ends by itself",
+      body: [
+        "print(\"+ echo '[fake] ERROR: traced, not reported'\", file=sys.stderr)",
+        "print('[fake] ERROR: camera missing', file=sys.stderr)",
+        "print('[fake] ERROR: no media artifact found', file=sys.stderr)",
+        "sys.exit(1)",
+      ],
+      lastError: "camera missing",
+    },
+    {
+      name: "fails while stopping",
+      body: [
+        "signal.signal(signal.SIGINT, lambda *_args: sys.exit(3))",
+        "print('ready', flush=True)",
+        "while True: time.sleep(0.05)",
+      ],
+      lastError: "recorder exited with code 3",
+      stopWhen: "ready",
+    },
+    { name: "cannot be launched", command: ["/no/such/recorder"], lastError: /ENOENT/ },
+  ];
+
+  for (const { name, body, command, lastError, stopWhen } of failures) {
+    const { config, db, repoRoot, vlogDir } = createTestContext();
+    writeJson(path.join(vlogDir, "2026-06-29-0930.json"), baseMetadata());
+    config.recordCommand = command ?? writeFakeRecorder(repoRoot, vlogDir, body ?? []);
+    const app = buildApp({ config, db });
+    const recorder = async () =>
+      (await app.inject({ method: "GET", url: "/api/status" })).json().recorder;
+
+    await app.inject({ method: "POST", url: "/api/recordings/start" });
+    await waitFor(async () => {
+      const current = await recorder();
+      return stopWhen
+        ? current.recentLogs.includes(stopWhen)
+        : current.state === "last_error";
+    });
+    const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
+
+    assert.equal(stopped.statusCode, 200, name);
+    assert.equal(stopped.json().recordingId, null, name);
+    assert.equal(stopped.json().latestRecording ?? null, null, name);
+    if (typeof lastError === "string") {
+      assert.equal(stopped.json().lastError, lastError, name);
+    } else {
+      assert.match(stopped.json().lastError, lastError, name);
+    }
+    await app.close();
+  }
+});
+
+test("a session that ended by itself is still found by stop", async () => {
+  const { config, db, repoRoot, vlogDir } = createTestContext();
+  const ts = "2026-06-29-1010";
+  writeJson(
+    path.join(vlogDir, "2026-06-29-1020.json"),
+    baseMetadata({ id: "2026-06-29-1020", timestamp_utc: "2026-06-29T04:50:00Z" }),
+  );
+  config.recordCommand = writeFakeRecorder(repoRoot, vlogDir, [`save('${ts}')`]);
+  const app = buildApp({ config, db });
+
+  await app.inject({ method: "POST", url: "/api/recordings/start" });
+  await waitFor(async () => {
+    const status = await app.inject({ method: "GET", url: "/api/status" });
+    return status.json().recorder.state === "idle";
+  });
+  const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
+
+  assert.equal(stopped.json().recordingId, ts);
+  assert.equal(stopped.json().latestRecording.id, ts);
   await app.close();
 });

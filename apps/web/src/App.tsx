@@ -20,7 +20,10 @@ import {
 import { ApiError, jsonFetch } from "./apiClient";
 import { LifeMetadata } from "./components/LifeMetadata";
 import { EnrichmentForm as EnrichmentFormView, ENRICHMENT_METRIC_FIELDS } from "./components/EnrichmentForm";
-import { RecordingSessionDialog } from "./components/RecordingSessionDialog";
+import {
+  RecordingSessionDialog,
+  type RecordingSessionPhase,
+} from "./components/RecordingSessionDialog";
 import {
   compactDate,
   durationLabel,
@@ -89,6 +92,22 @@ function buildMonthCells(month: string) {
   });
 }
 
+function savedNotice(recording: Recording, endedByItself: boolean): string | null {
+  if (recording.quality === "bad") {
+    return "The recorder reported a problem, so this video may be incomplete.";
+  }
+  return endedByItself
+    ? "Recording ended before you pressed Stop, so it may be shorter than you expect."
+    : null;
+}
+
+function failureNotice(recorder: Status["recorder"]): string {
+  if (!recorder.startedAt) {
+    return "The API restarted and lost track of this recording. The recorder may still be running.";
+  }
+  return recorder.lastError ?? "The recorder stopped without saving a recording.";
+}
+
 function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [calendar, setCalendar] = useState<CalendarDay[]>([]);
@@ -107,8 +126,9 @@ function App() {
   const [recordingGuide, setRecordingGuide] = useState<RecordingGuide | null>(null);
   const [selectedGuideTitle, setSelectedGuideTitle] = useState<string | null>(null);
   const [sessionPhase, setSessionPhase] = useState<
-    "prepare" | "recording" | "saving" | "enrichment" | null
+    RecordingSessionPhase | null
   >(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [timerNow, setTimerNow] = useState(() => Date.now());
   const [enrichmentOpen, setEnrichmentOpen] = useState(false);
   const [enrichment, setEnrichment] = useState<EnrichmentDescription | null>(null);
@@ -208,6 +228,30 @@ function App() {
     }
   }, [status?.recorder.state]);
 
+  // The recorder can end by itself, for example when the camera is missing.
+  useEffect(() => {
+    if (sessionPhase !== "recording" || busy) {
+      return;
+    }
+    let cancelled = false;
+    const interval = window.setInterval(() => {
+      void jsonFetch<Status>("/api/status")
+        .then((next) => {
+          if (cancelled) return;
+          setStatus(next);
+          if (next.recorder.state === "idle" || next.recorder.state === "last_error") {
+            void recordAction("stop", { endedByItself: true });
+          }
+        })
+        // An unreachable API says nothing about the recorder, which runs separately.
+        .catch(() => undefined);
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [sessionPhase, busy]);
+
   useEffect(() => {
     if (!isRecordingActive) {
       return;
@@ -246,17 +290,27 @@ function App() {
   }, [selectedRecording]);
 
   useEffect(() => {
+    // Never show one entry's values while another entry is selected.
+    setEnrichment(null);
+    setEnrichmentForm(null);
     if (!selectedRecording || !enrichmentOpen) {
       return;
     }
+    let cancelled = false;
     void jsonFetch<EnrichmentDescription>(
       `/api/recordings/${selectedRecording.id}/enrichment`,
     )
       .then((description) => {
+        if (cancelled) return;
         setEnrichment(description);
         setEnrichmentForm(formFromDescription(description));
       })
-      .catch((caught) => setError(String(caught)));
+      .catch((caught) => {
+        if (!cancelled) setError(String(caught));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedRecording, enrichmentOpen]);
 
   async function refreshIndex() {
@@ -271,8 +325,12 @@ function App() {
     }
   }
 
-  async function recordAction(action: "start" | "stop") {
+  async function recordAction(
+    action: "start" | "stop",
+    { endedByItself = false } = {},
+  ) {
     setBusy(true);
+    setSessionNotice(null);
     try {
       if (action === "start") {
         setSessionPhase("recording");
@@ -290,12 +348,14 @@ function App() {
         await loadAll(nextDate, null);
         setSelectedId(result.latestRecording.id);
         setEnrichmentOpen(true);
+        setSessionNotice(savedNotice(result.latestRecording, endedByItself));
         setSessionPhase("enrichment");
         return;
       }
       await loadAll();
       if (action === "stop") {
-        setSessionPhase(null);
+        setSessionNotice(failureNotice(result));
+        setSessionPhase("failed");
       }
     } catch (caught) {
       setError(String(caught));
@@ -791,6 +851,7 @@ function App() {
           guideSource={recordingGuide?.source}
           guideSections={guideSections}
           selectedGuide={selectedGuide}
+          notice={sessionNotice}
           enrichmentForm={activeSessionPhase === "enrichment"
             ? renderEnrichmentForm("Enrich later", () => {
                 setSessionPhase(null);

@@ -173,6 +173,21 @@ export function cleanupRecordingFixture(id: string) {
   }
 }
 
+const recorderModeFile = path.join(repoRoot, ".privledger", "e2e-recorder-mode");
+
+export function setFakeRecorderMode(mode: "camera-missing" | "ends-early") {
+  fs.mkdirSync(path.dirname(recorderModeFile), { recursive: true });
+  fs.writeFileSync(recorderModeFile, mode);
+}
+
+export function resetFakeRecorderMode() {
+  fs.rmSync(recorderModeFile, { force: true });
+}
+
+export function readRecordingMetadata(id: string) {
+  return JSON.parse(fs.readFileSync(path.join(vlogDir, `${id}.json`), "utf8")) as MetadataFixture;
+}
+
 export function cleanupFakeRecorderArtifacts() {
   const marker = path.join(repoRoot, ".privledger", "e2e-last-fake-id");
   if (!fs.existsSync(marker)) return null;

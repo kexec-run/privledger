@@ -1,8 +1,8 @@
-import { ChevronDown, Circle, RefreshCw, Square, X } from "lucide-react";
+import { ChevronDown, Circle, RefreshCw, Square, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { RecordingGuide } from "../types";
 
-export type RecordingSessionPhase = "prepare" | "recording" | "saving" | "enrichment";
+export type RecordingSessionPhase = "prepare" | "recording" | "saving" | "enrichment" | "failed";
 
 type GuideSection = RecordingGuide["sections"][number];
 
@@ -13,6 +13,7 @@ type Props = {
   guideSource?: string;
   guideSections: RecordingGuide["sections"];
   selectedGuide: GuideSection | null;
+  notice: string | null;
   enrichmentForm: ReactNode;
   onCancel: () => void;
   onStart: () => void;
@@ -28,6 +29,7 @@ export function RecordingSessionDialog({
   guideSource,
   guideSections,
   selectedGuide,
+  notice,
   enrichmentForm,
   onCancel,
   onStart,
@@ -48,7 +50,7 @@ export function RecordingSessionDialog({
           <div>
             <span className="session-kicker">
               <Circle size={11} fill="currentColor" />
-              {phase === "enrichment" ? "Recording complete" : phase === "prepare" ? "Prepare" : "Recording"}
+              {phase === "enrichment" ? "Recording complete" : phase === "prepare" ? "Prepare" : phase === "failed" ? "Recorder stopped" : "Recording"}
             </span>
             <h2 id="session-title">
               {phase === "enrichment"
@@ -57,7 +59,9 @@ export function RecordingSessionDialog({
                   ? "Saving recording"
                   : phase === "prepare"
                     ? "Prepare recording"
-                    : "Recording"}
+                    : phase === "failed"
+                      ? "Recording failed"
+                      : "Recording"}
             </h2>
           </div>
           <div className="session-controls">
@@ -79,7 +83,7 @@ export function RecordingSessionDialog({
                 Stop recording
               </button>
             ) : null}
-            {phase === "enrichment" ? (
+            {phase === "enrichment" || phase === "failed" ? (
               <button className="icon-button ghost" aria-label="Close session dialog" onClick={onClose}>
                 <X size={19} />
               </button>
@@ -93,6 +97,16 @@ export function RecordingSessionDialog({
             <div>
               <strong>Saving locally</strong>
               <span>Stopping recorder, refreshing index, and finding the new JSON.</span>
+            </div>
+          </div>
+        ) : null}
+
+        {phase === "failed" ? (
+          <div className="session-failed" data-testid="session-failed" role="alert">
+            <TriangleAlert size={24} />
+            <div>
+              <strong>{notice}</strong>
+              <span>No new entry was opened. Your earlier entries are unchanged.</span>
             </div>
           </div>
         ) : null}
@@ -175,6 +189,7 @@ export function RecordingSessionDialog({
               Recording saved. Add life metadata now, or close and re-enrich from the
               inspector later.
             </p>
+            {notice ? <p className="error-banner" data-testid="session-notice">{notice}</p> : null}
             {enrichmentForm}
           </section>
         ) : null}

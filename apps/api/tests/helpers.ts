@@ -74,3 +74,11 @@ export function transcriptPayload() {
     ],
   };
 }
+
+export async function waitFor(condition: () => Promise<boolean>, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error("condition was not met in time");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}

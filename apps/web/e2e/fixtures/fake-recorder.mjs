@@ -7,6 +7,8 @@ if (!repoRoot || !path.isAbsolute(repoRoot)) {
 }
 const vlogDir = path.join(repoRoot, "vlog");
 const cacheDir = path.join(repoRoot, ".privledger");
+const modeFile = path.join(cacheDir, "e2e-recorder-mode");
+const mode = fs.existsSync(modeFile) ? fs.readFileSync(modeFile, "utf8") : "normal";
 
 function pad(value) {
   return String(value).padStart(2, "0");
@@ -45,14 +47,16 @@ function writeRecording() {
     caffeine_mg: null,
     body_weight: null,
     focus_domain: null,
-    tags: ["e2e"],
+    // Only this mode's entry is saved from the form, which rejects unknown tags.
+    tags: mode === "ends-early" ? [] : ["e2e"],
     location: null,
-    custom: null,
   };
 
   fs.writeFileSync(path.join(vlogDir, mediaFile), "fake media\n");
   fs.writeFileSync(path.join(vlogDir, `${id}.json`), JSON.stringify(metadata, null, 2));
   fs.writeFileSync(path.join(cacheDir, "e2e-last-fake-id"), id);
+  // The API learns which entry a session saved from this line, as with privledger.py.
+  console.log(`[fake-recorder] Metadata written -> ${id}.json`);
 }
 
 let stopped = false;
@@ -66,5 +70,12 @@ function stop() {
 
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
+
+if (mode === "camera-missing") {
+  console.error("[fake-recorder] ERROR: Video device missing: /dev/fake-camera");
+  console.error("[fake-recorder] ERROR: no media artifact found");
+  process.exit(1);
+}
+if (mode === "ends-early") setTimeout(stop, 500);
 setInterval(() => {}, 1000);
 console.log("fake-recorder: ready");

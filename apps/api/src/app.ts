@@ -354,15 +354,13 @@ export function buildApp(options: { config?: AppConfig; db?: Database } = {}) {
 
   app.post("/api/recordings/stop", async () => {
     const result = await stopRecording(db, config);
-    const exact = result.recordingId
+    // Never substitute an older entry: the caller edits whatever this returns.
+    const saved = result.recordingId
       ? (getRecording(db, result.recordingId) as RecordingRow | null)
       : null;
-    const latest = exact
-      ? [exact]
-      : (listRecordings(db, { limit: 1, offset: 0 }) as RecordingRow[]);
     return {
       ...result,
-      latestRecording: latest[0] ? toRecordingSummary(latest[0]) : null,
+      latestRecording: saved ? toRecordingSummary(saved) : null,
     };
   });
 

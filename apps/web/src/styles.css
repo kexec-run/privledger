@@ -1079,7 +1079,8 @@ button {
   font-weight: 700;
 }
 
-.session-saving {
+.session-saving,
+.session-failed {
   min-height: 180px;
   display: grid;
   grid-template-columns: 34px 1fr;
@@ -1089,16 +1090,22 @@ button {
   color: var(--green);
 }
 
+.session-failed {
+  color: #9e1117;
+}
+
 .session-saving svg {
   animation: spin 1.2s linear infinite;
 }
 
-.session-saving div {
+.session-saving div,
+.session-failed div {
   display: grid;
   gap: 6px;
 }
 
-.session-saving span {
+.session-saving span,
+.session-failed span {
   color: var(--muted);
 }
 

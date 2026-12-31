@@ -71,6 +71,7 @@ export type Status = {
     lastExitCode: number | null;
     lastError: string | null;
     recentLogs: string[];
+    recordingId: string | null;
   };
 };
 

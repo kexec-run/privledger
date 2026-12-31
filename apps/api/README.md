@@ -77,6 +77,8 @@ offset=0+
 
 `GET /api/recordings/:id/media` supports single byte ranges, so players can seek.
 
+`POST /api/recordings/stop` ends the active session, or reports the latest one if the recorder already ended. `latestRecording` is the entry that session saved. It is `null` when nothing was saved, and `lastError` then holds the reason if the recorder gave one.
+
 ## Response Shape
 
 List/detail responses use UI-facing DTOs instead of raw SQLite rows:

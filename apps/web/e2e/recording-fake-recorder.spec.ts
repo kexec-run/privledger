@@ -3,11 +3,19 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   cleanupFakeRecorderArtifacts,
+  cleanupRecordingFixture,
   ensureRecorderIdle,
   getRecordings,
+  openFirstCard,
+  readRecordingMetadata,
   recorderState,
   refreshIndex,
+  resetFakeRecorderMode,
+  setFakeRecorderMode,
+  writeRecordingFixture,
 } from "./helpers";
+
+const previousId = "e2e-previous-entry";
 
 test.beforeEach(async ({ request }) => {
   await ensureRecorderIdle(request);
@@ -15,7 +23,9 @@ test.beforeEach(async ({ request }) => {
 
 test.afterEach(async ({ request }) => {
   await ensureRecorderIdle(request);
+  resetFakeRecorderMode();
   cleanupFakeRecorderArtifacts();
+  cleanupRecordingFixture(previousId);
   await refreshIndex(request);
 });
 
@@ -59,4 +69,67 @@ test("fake recorder starts from dialog, stops, selects latest, and opens enrichm
   await expect(page.getByTestId("enrichment-form")).toBeVisible();
   await expect(page.getByTestId("enrichment-form")).toHaveCount(1);
 
+});
+
+test("a recorder that fails to start is reported without opening an earlier entry", async ({ page, request }) => {
+  writeRecordingFixture(previousId);
+  await refreshIndex(request);
+  setFakeRecorderMode("camera-missing");
+
+  await page.goto("/");
+  await page.getByTestId("record-button").click();
+  await page.getByTestId("start-recording-button").click();
+
+  const dialog = page.getByTestId("session-dialog");
+  await expect(dialog.getByRole("heading", { name: "Recording failed" })).toBeVisible();
+  await expect(page.getByTestId("session-failed")).toContainText("Video device missing: /dev/fake-camera");
+  await expect(page.getByTestId("stop-recording-button")).toHaveCount(0);
+  await expect(page.getByTestId("enrichment-form")).toHaveCount(0);
+
+  await dialog.getByRole("button", { name: "Close session dialog" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("enrichment-form")).toHaveCount(0);
+});
+
+test("a recorder that ends by itself opens the entry it saved", async ({ page, request }) => {
+  // Dated today, the day the dashboard opens on.
+  const now = new Date();
+  const previous = writeRecordingFixture(previousId, {
+    timestamp_utc: now.toISOString(),
+    timestamp_local: `${now.toLocaleDateString("en-CA")}T00:00:00`,
+  });
+  await refreshIndex(request);
+  setFakeRecorderMode("ends-early");
+
+  // Load the earlier entry's values into the form first.
+  await page.goto("/");
+  await openFirstCard(page);
+  await page.getByTestId("enrich-metadata-button").click();
+  await expect(page.getByTestId("enrichment-input-mood")).toHaveValue(String(previous.mood));
+
+  // Hold back the new entry's values to see what the form shows meanwhile.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/recordings/e2e-fake-*/enrichment", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByTestId("record-button").click();
+  await page.getByTestId("start-recording-button").click();
+
+  await expect(page.getByTestId("session-notice")).toContainText("ended before you pressed Stop");
+  await expect(page.getByTestId("session-enrichment").getByTestId("enrichment-form")).toBeVisible();
+  await expect(page.getByTestId("enrichment-input-mood")).toHaveCount(0);
+  release();
+
+  await page.getByTestId("enrichment-input-mood").fill("5");
+  await page.getByTestId("save-enrichment-button").click();
+  await expect(page.getByTestId("session-dialog")).toHaveCount(0);
+
+  const [newest] = await getRecordings(request);
+  expect(newest.id).toMatch(/^e2e-fake-/);
+  expect(readRecordingMetadata(newest.id).mood).toBe(5);
+  expect(readRecordingMetadata(previousId).mood).toBe(previous.mood);
 });
