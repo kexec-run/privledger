@@ -47,6 +47,15 @@ python3 scripts/privledger.py
 
 The script selects `scripts/record-mac.sh` on macOS and `scripts/record-linux.sh` on Linux. Stop it with Ctrl+C.
 
+Show or stop the latest recording, whether the web app or a terminal started it:
+
+```bash
+python3 scripts/recording_session.py status
+python3 scripts/recording_session.py stop
+```
+
+Restarting the API does not end a recording. Its output is in `logs/recorder-output.log`, and the capture log is `logs/TS-record.log`. If the recorder itself is killed, the session ends as `interrupted`: the video stays in `vlog/`, but no entry is written.
+
 Run capture and open the CLI enrichment after a clean non-bad artifact:
 
 ```bash

@@ -8,6 +8,7 @@ export type AppConfig = {
   dbPath: string;
   thumbnailDir: string;
   recordCommand: string[];
+  sessionCommand: string[];
   enrichCommand: string[];
   thumbnailCommand: string[];
   ffprobeCommand: string[];
@@ -30,6 +31,11 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       path.join(repoRoot, "scripts", "privledger.py"),
     ],
   );
+  const sessionCommand = overrides.sessionCommand ??
+    splitCommand(process.env.PRIVLEDGER_SESSION_COMMAND) ?? [
+      "python3",
+      path.join(repoRoot, "scripts", "recording_session.py"),
+    ];
   const enrichCommand = overrides.enrichCommand ??
     splitCommand(process.env.PRIVLEDGER_ENRICH_COMMAND) ?? [
       "python3",
@@ -62,6 +68,7 @@ export function createConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       overrides.thumbnailDir ?? path.join(repoRoot, ".privledger", "thumbnails"),
     ),
     recordCommand,
+    sessionCommand,
     enrichCommand,
     thumbnailCommand,
     ffprobeCommand,

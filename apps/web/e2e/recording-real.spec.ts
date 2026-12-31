@@ -24,7 +24,7 @@ test("@real-recorder real capture saves basic metadata, enriches, and generates 
   await page.waitForTimeout(10_000);
   await page.getByTestId("stop-recording-button").click();
   await expect(page.getByTestId("session-enrichment")).toBeVisible({ timeout: 60_000 });
-  await expect.poll(() => recorderState(request), { timeout: 20_000 }).toBe("idle");
+  await expect.poll(() => recorderState(request), { timeout: 20_000 }).toBe("saved");
 
   const after = await getRecordings(request, { limit: "1" });
   expect(after[0]?.id).toBeTruthy();

@@ -16,6 +16,7 @@ import {
 } from "./helpers";
 
 const previousId = "e2e-previous-entry";
+const sessionId = /^\d{4}-\d{2}-\d{2}-\d{4,6}$/;
 
 test.beforeEach(async ({ request }) => {
   await ensureRecorderIdle(request);
@@ -46,11 +47,6 @@ test("fake recorder starts from dialog, stops, selects latest, and opens enrichm
   await expect(page.getByTestId("session-dialog").getByRole("heading", { name: "Recording" })).toBeVisible();
   await expect.poll(() => recorderState(request)).toBe("recording");
   await expect(page.getByTestId("stop-recording-button")).toBeVisible();
-  await expect.poll(async () => {
-    const response = await request.get("/api/status");
-    return (await response.json()).recorder.recentLogs as string[];
-  }).toContain("fake-recorder: ready");
-
   await page.getByTestId("stop-recording-button").click();
   await expect(page.getByTestId("session-enrichment")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("session-enrichment").getByTestId("enrichment-form")).toBeVisible();
@@ -60,8 +56,9 @@ test("fake recorder starts from dialog, stops, selects latest, and opens enrichm
     await page.screenshot({ path: path.join(captureDir, "enrichment-dialog.png"), fullPage: true });
   }
 
-  const fakeRows = await getRecordings(request, { tag: "e2e" });
-  expect(fakeRows.some((recording) => recording.id.startsWith("e2e-fake-"))).toBeTruthy();
+  const [saved] = await getRecordings(request);
+  expect(saved.id).toMatch(sessionId);
+  expect(readRecordingMetadata(saved.id).metadata_quality).toBe("basic");
 
   await page.getByRole("button", { name: "Enrich later" }).click();
   await expect(page.getByTestId("session-dialog")).toHaveCount(0);
@@ -91,6 +88,15 @@ test("a recorder that fails to start is reported without opening an earlier entr
   await expect(page.getByTestId("enrichment-form")).toHaveCount(0);
 });
 
+test("a page opened during a recording can stop it", async ({ page, request }) => {
+  await request.post("/api/recordings/start");
+  await page.goto("/");
+
+  await expect(page.getByTestId("session-dialog").getByRole("heading", { name: "Recording" })).toBeVisible();
+  await page.getByTestId("stop-recording-button").click();
+  await expect(page.getByTestId("session-enrichment").getByTestId("enrichment-form")).toBeVisible();
+});
+
 test("a recorder that ends by itself opens the entry it saved", async ({ page, request }) => {
   // Dated today, the day the dashboard opens on.
   const now = new Date();
@@ -112,7 +118,7 @@ test("a recorder that ends by itself opens the entry it saved", async ({ page, r
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/recordings/e2e-fake-*/enrichment", async (route) => {
+  await page.route(/\/api\/recordings\/\d[\d-]+\/enrichment$/, async (route) => {
     await held;
     await route.continue();
   });
@@ -129,7 +135,7 @@ test("a recorder that ends by itself opens the entry it saved", async ({ page, r
   await expect(page.getByTestId("session-dialog")).toHaveCount(0);
 
   const [newest] = await getRecordings(request);
-  expect(newest.id).toMatch(/^e2e-fake-/);
+  expect(newest.id).toMatch(sessionId);
   expect(readRecordingMetadata(newest.id).mood).toBe(5);
   expect(readRecordingMetadata(previousId).mood).toBe(previous.mood);
 });

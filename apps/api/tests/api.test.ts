@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildApp } from "../src/app.js";
@@ -10,7 +12,9 @@ import {
   baseMetadata,
   createTestContext,
   transcriptPayload,
+  untilStopped,
   waitFor,
+  writeFakeRecorder,
   writeJson,
 } from "./helpers.js";
 
@@ -249,74 +253,20 @@ test("stop handles no active recording cleanly", async () => {
 
 test("start returns conflict when a recording is already active", async () => {
   const { config, db, repoRoot } = createTestContext();
-  fs.writeFileSync(
-    path.join(repoRoot, "scripts", "privledger.py"),
-    [
-      "import signal",
-      "import sys",
-      "import time",
-      "signal.signal(signal.SIGINT, lambda *_args: sys.exit(0))",
-      "print('fake recorder started', flush=True)",
-      "while True:",
-      "    time.sleep(1)",
-      "",
-    ].join("\n"),
-  );
-
+  config.recordCommand = writeFakeRecorder(repoRoot, untilStopped("session.failed('stopped')"));
   const app = buildApp({ config, db });
-  const started = await app.inject({
-    method: "POST",
-    url: "/api/recordings/start",
-  });
+
+  const started = await app.inject({ method: "POST", url: "/api/recordings/start" });
   assert.equal(started.statusCode, 200);
   assert.equal(started.json().state, "recording");
 
-  const conflict = await app.inject({
-    method: "POST",
-    url: "/api/recordings/start",
-  });
+  const conflict = await app.inject({ method: "POST", url: "/api/recordings/start" });
   assert.equal(conflict.statusCode, 409);
 
-  const stopped = await app.inject({
-    method: "POST",
-    url: "/api/recordings/stop",
-  });
+  const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
   assert.equal(stopped.statusCode, 200);
-  assert.equal(stopped.json().state, "idle");
-  await app.close();
-});
-
-test("record command override drives start endpoint", async () => {
-  const { config, db, repoRoot } = createTestContext();
-  const fakeRecorder = path.join(repoRoot, "scripts", "fake-recorder.py");
-  fs.writeFileSync(
-    fakeRecorder,
-    [
-      "import signal",
-      "import sys",
-      "import time",
-      "signal.signal(signal.SIGINT, lambda *_args: sys.exit(0))",
-      "while True:",
-      "    time.sleep(1)",
-      "",
-    ].join("\n"),
-  );
-  config.recordCommand = ["python3", fakeRecorder];
-
-  const app = buildApp({ config, db });
-  const started = await app.inject({
-    method: "POST",
-    url: "/api/recordings/start",
-  });
-  assert.equal(started.statusCode, 200);
-  assert.equal(started.json().state, "recording");
-
-  const stopped = await app.inject({
-    method: "POST",
-    url: "/api/recordings/stop",
-  });
-  assert.equal(stopped.statusCode, 200);
-  assert.equal(stopped.json().state, "idle");
+  assert.equal(stopped.json().state, "failed");
+  assert.equal(stopped.json().session, started.json().session);
   await app.close();
 });
 
@@ -329,62 +279,45 @@ test("record command strips interactive enrichment flag", () => {
   assert.deepEqual(config.recordCommand, ["python3", "scripts/privledger.py"]);
 });
 
-test("stop returns latest recording created by recorder process", async () => {
+test("stop returns the entry the session saved, not the newest one", async () => {
   const { config, db, repoRoot, vlogDir } = createTestContext();
   writeJson(
     path.join(vlogDir, "2026-06-29-1020.json"),
-    baseMetadata({
-      id: "2026-06-29-1020",
-      timestamp_utc: "2026-06-29T04:50:00Z",
-      timestamp_local: "2026-06-29T10:20:00+05:30",
-      media_file: "2026-06-29-1020.mov",
-      tags: [],
-    }),
+    baseMetadata({ id: "2026-06-29-1020", timestamp_utc: "2026-06-29T04:50:00Z" }),
   );
-  const fakeRecorder = path.join(repoRoot, "scripts", "fake-recorder.py");
-  fs.writeFileSync(
-    fakeRecorder,
-    [
-      "import json",
-      "import pathlib",
-      "import signal",
-      "import sys",
-      "import time",
-      `vlog = pathlib.Path(${JSON.stringify(vlogDir)})`,
-      "def stop(*_args):",
-      "    ts = '2026-06-29-1010'",
-      "    (vlog / f'{ts}.mov').write_text('media')",
-      "    (vlog / f'{ts}.json').write_text(json.dumps({",
-      "        'id': ts,",
-      "        'timestamp_utc': '2026-06-29T04:40:00Z',",
-      "        'timestamp_local': '2026-06-29T10:10:00+05:30',",
-      "        'schema_version': 1,",
-      "        'pipeline_version': '0.1.0',",
-      "        'metadata_quality': 'basic',",
-      "        'media_file': f'{ts}.mov',",
-      "        'video_device': 'fake',",
-      "        'transcript_file': None,",
-      "        'tags': []",
-      "    }))",
-      "    print(f'Metadata written -> {ts}.json', flush=True)",
-      "    sys.exit(0)",
-      "signal.signal(signal.SIGINT, stop)",
-      "while True:",
-      "    time.sleep(1)",
-      "",
-    ].join("\n"),
-  );
-  config.recordCommand = ["python3", fakeRecorder];
-
+  config.recordCommand = writeFakeRecorder(repoRoot, untilStopped("save('2026-06-29-1010')"));
   const app = buildApp({ config, db });
   await app.inject({ method: "POST", url: "/api/recordings/start" });
-  await new Promise((resolve) => setTimeout(resolve, 100));
   const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
 
   assert.equal(stopped.statusCode, 200);
+  assert.equal(stopped.json().state, "saved");
   assert.equal(stopped.json().recordingId, "2026-06-29-1010");
   assert.equal(stopped.json().latestRecording.id, "2026-06-29-1010");
   assert.equal(stopped.json().latestRecording.quality, "basic");
+  await app.close();
+});
+
+test("a recording survives the API that started it", async () => {
+  const { config, db, repoRoot } = createTestContext();
+  config.recordCommand = writeFakeRecorder(repoRoot, untilStopped("save('2026-06-29-1010')"));
+  // Start from a separate process and let it exit, as a restarted API would.
+  const source = path.resolve(import.meta.dirname, "../src/recordings/recorderProcess.ts");
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import", "tsx", "--input-type=module", "-e",
+    `const { startRecording } = await import(${JSON.stringify(source)});
+     console.log(JSON.stringify(await startRecording(${JSON.stringify(config)})));`,
+  ], { cwd: path.resolve(import.meta.dirname, "..") });
+  const started = JSON.parse(stdout);
+
+  const app = buildApp({ config, db });
+  const status = await app.inject({ method: "GET", url: "/api/status" });
+  assert.deepEqual(status.json().recorder, started);
+  assert.equal(started.state, "recording");
+
+  const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
+  assert.equal(stopped.json().state, "saved");
+  assert.equal(stopped.json().latestRecording.id, "2026-06-29-1010");
   await app.close();
 });
 
@@ -620,7 +553,7 @@ test("only local pages can reach the API", async () => {
   });
   assert.equal(start.statusCode, 403);
   const status = await app.inject({ method: "GET", url: "/api/status" });
-  assert.equal(status.json().recorder.pid, null);
+  assert.equal(status.json().recorder.state, "idle");
   assert.equal(fs.existsSync(started), false);
   await app.close();
 });
@@ -696,75 +629,46 @@ test("media endpoint serves byte ranges so players can seek", async () => {
   await app.close();
 });
 
-function writeFakeRecorder(repoRoot: string, vlogDir: string, body: string[]) {
-  const script = path.join(repoRoot, "scripts", "fake-recorder.py");
-  fs.writeFileSync(
-    script,
-    [
-      "import json, pathlib, signal, sys, time",
-      `vlog = pathlib.Path(${JSON.stringify(vlogDir)})`,
-      "def save(ts):",
-      "    (vlog / f'{ts}.json').write_text(json.dumps({'id': ts, 'timestamp_utc': '2026-06-29T04:40:00Z', 'schema_version': 1, 'pipeline_version': '0.1.0', 'metadata_quality': 'basic', 'media_file': f'{ts}.mov', 'tags': []}))",
-      "    print(f'[fake] Metadata written -> {ts}.json', flush=True)",
-      ...body,
-      "",
-    ].join("\n"),
-  );
-  return ["python3", script];
-}
-
-test("a session that saved nothing never returns an earlier entry", async () => {
+test("a session that saved nothing says why and never returns an earlier entry", async () => {
   const failures = [
-    {
-      name: "ends by itself",
-      body: [
-        "print(\"+ echo '[fake] ERROR: traced, not reported'\", file=sys.stderr)",
-        "print('[fake] ERROR: camera missing', file=sys.stderr)",
-        "print('[fake] ERROR: no media artifact found', file=sys.stderr)",
-        "sys.exit(1)",
-      ],
-      lastError: "camera missing",
-    },
-    {
-      name: "fails while stopping",
-      body: [
-        "signal.signal(signal.SIGINT, lambda *_args: sys.exit(3))",
-        "print('ready', flush=True)",
-        "while True: time.sleep(0.05)",
-      ],
-      lastError: "recorder exited with code 3",
-      stopWhen: "ready",
-    },
-    { name: "cannot be launched", command: ["/no/such/recorder"], lastError: /ENOENT/ },
+    { name: "ends by itself", body: ["session.failed('camera missing')"], state: "failed", reason: /^camera missing$/ },
+    { name: "crashes", body: ["os._exit(3)"], state: "interrupted", reason: /interrupted before it could save/ },
   ];
 
-  for (const { name, body, command, lastError, stopWhen } of failures) {
+  for (const { name, body, state, reason } of failures) {
     const { config, db, repoRoot, vlogDir } = createTestContext();
     writeJson(path.join(vlogDir, "2026-06-29-0930.json"), baseMetadata());
-    config.recordCommand = command ?? writeFakeRecorder(repoRoot, vlogDir, body ?? []);
+    config.recordCommand = writeFakeRecorder(repoRoot, body);
     const app = buildApp({ config, db });
-    const recorder = async () =>
-      (await app.inject({ method: "GET", url: "/api/status" })).json().recorder;
 
     await app.inject({ method: "POST", url: "/api/recordings/start" });
-    await waitFor(async () => {
-      const current = await recorder();
-      return stopWhen
-        ? current.recentLogs.includes(stopWhen)
-        : current.state === "last_error";
-    });
     const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
 
     assert.equal(stopped.statusCode, 200, name);
+    assert.equal(stopped.json().state, state, name);
     assert.equal(stopped.json().recordingId, null, name);
-    assert.equal(stopped.json().latestRecording ?? null, null, name);
-    if (typeof lastError === "string") {
-      assert.equal(stopped.json().lastError, lastError, name);
-    } else {
-      assert.match(stopped.json().lastError, lastError, name);
-    }
+    assert.equal(stopped.json().latestRecording, null, name);
+    assert.match(stopped.json().reason, reason, name);
     await app.close();
   }
+});
+
+test("a recorder that never opens a session is a failed start", async () => {
+  const { config, db, repoRoot } = createTestContext();
+  const broken = path.join(repoRoot, "scripts", "broken.py");
+  fs.writeFileSync(broken, "import no_such_module\n");
+  const app = buildApp({ config, db });
+
+  for (const [command, message] of [
+    [["/no/such/recorder"], /ENOENT/],
+    [["python3", broken], /No module named 'no_such_module'/],
+  ] as const) {
+    config.recordCommand = [...command];
+    const started = await app.inject({ method: "POST", url: "/api/recordings/start" });
+    assert.equal(started.statusCode, 500);
+    assert.match(started.json().error, message);
+  }
+  await app.close();
 });
 
 test("a session that ended by itself is still found by stop", async () => {
@@ -774,13 +678,13 @@ test("a session that ended by itself is still found by stop", async () => {
     path.join(vlogDir, "2026-06-29-1020.json"),
     baseMetadata({ id: "2026-06-29-1020", timestamp_utc: "2026-06-29T04:50:00Z" }),
   );
-  config.recordCommand = writeFakeRecorder(repoRoot, vlogDir, [`save('${ts}')`]);
+  config.recordCommand = writeFakeRecorder(repoRoot, [`save('${ts}')`]);
   const app = buildApp({ config, db });
 
   await app.inject({ method: "POST", url: "/api/recordings/start" });
   await waitFor(async () => {
     const status = await app.inject({ method: "GET", url: "/api/status" });
-    return status.json().recorder.state === "idle";
+    return status.json().recorder.state === "saved";
   });
   const stopped = await app.inject({ method: "POST", url: "/api/recordings/stop" });
 

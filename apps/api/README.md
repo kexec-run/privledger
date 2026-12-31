@@ -24,6 +24,7 @@ The dev server listens on `127.0.0.1:4577` by default.
 - `PRIVLEDGER_API_HOST`: bind host (defaults to loopback).
 - `PRIVLEDGER_API_PORT`: API port (defaults to `4577`).
 - `PRIVLEDGER_RECORD_COMMAND`: command used by `POST /api/recordings/start`.
+- `PRIVLEDGER_SESSION_COMMAND`: command that reports and stops the recording session.
 - `PRIVLEDGER_ENRICH_COMMAND`: command used by enrichment requests.
 - `PRIVLEDGER_TRANSCRIBE_COMMAND`: command used by `POST /api/transcripts/transcribe-missing`.
 - `PRIVLEDGER_THUMBNAIL_COMMAND` and `PRIVLEDGER_FFPROBE_COMMAND`: media utility overrides.
@@ -77,7 +78,9 @@ offset=0+
 
 `GET /api/recordings/:id/media` supports single byte ranges, so players can seek.
 
-`POST /api/recordings/stop` ends the active session, or reports the latest one if the recorder already ended. `latestRecording` is the entry that session saved. It is `null` when nothing was saved, and `lastError` then holds the reason if the recorder gave one.
+`POST /api/recordings/stop` ends the active session, or reports the latest one if the recorder already ended. `latestRecording` is the entry that session saved. It is `null` when nothing was saved, and `reason` then says why.
+
+The API keeps no recording state. `state` in both responses, and in `recorder` from `GET /api/status`, is `idle`, `recording`, `saved`, `failed`, or `interrupted`, as defined in [arch.md](../../docs/arch.md#session-model).
 
 ## Response Shape
 

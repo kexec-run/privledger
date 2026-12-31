@@ -27,6 +27,8 @@ Each layer owns one class of responsibility. Cross-layer leakage should be treat
 | `scripts/record-linux.sh` / `scripts/record-mac.sh` | media capture, temporary file lifecycle, final media artifact | metadata classification |
 | `scripts/privledger.py` | platform detection, shared orchestration, timestamp generation, artifact classification, metadata write | user enrichment prompts |
 | `scripts/privledger-linux.py` / `scripts/privledger-mac.py` | debug-only platform recorder configuration shims | duplicated metadata logic |
+| `scripts/recording_session.py` | the session file and its lock, session state, stop requests | media classification or metadata |
+| `apps/api/` | starting the recorder, serving what the pipeline reports | recording state of its own |
 | filesystem | capture outcome evidence | schema interpretation |
 | `metadata/writer.py` | metadata construction, invariant check, schema validation, atomic write | user interaction |
 | `metadata/rewrite.py` | allowed-field metadata rewrites and narrow transcript link patches | prompt UI or transcript generation |
@@ -118,6 +120,24 @@ Both good and bad artifacts for the same timestamp are an invariant violation. F
 
 Metadata exists only if a media artifact exists and metadata validation succeeds.
 
+## Session Model
+
+`.privledger/recording-session.json` describes the latest recording session. The recorder writes it before it does anything else, and holds a lock on `recording-session.lock` until the session ends. The capture script and ffmpeg share that lock. The recorder writes the outcome before it lets go, so every session is in exactly one state:
+
+| Outcome in the file | Lock | State |
+|---|---|---|
+| `saved`, with the entry id | any | `saved` |
+| `failed`, with the reason | any | `failed` |
+| none | held | `recording` |
+| none | free | `interrupted` |
+| no session file | any | `idle` |
+
+`saved` means an entry was written; a degraded capture is a saved entry with `metadata_quality=bad`.
+
+A capture script says why it gave up by writing one line to `FAILURE_REASON_FILE`. The recorder uses it as the reason only when no media artifact exists.
+
+`recording_session.py status` prints the state, and `recording_session.py stop` ends the active session and prints its outcome. The API uses these two commands, so restarting it does not affect a recording, and a recording started in a terminal is visible to it.
+
 ## Invariants
 
 These invariants describe boundaries that should remain true as the project evolves.
@@ -132,6 +152,8 @@ These invariants describe boundaries that should remain true as the project evol
 - A8: `scripts/enrich.py` resolves human input before validation; it must not redefine durable tag/focus rules.
 - A9: Schema validation rejects unknown fields and shape-level metadata violations.
 - A10: Tests should encode documented behavior before behavior is changed.
+- A11: A session is on disk before capture starts and is in exactly one state. Only the recorder writes it; `scripts/recording_session.py` alone classifies it.
+- A12: At most one session is active. The lock decides this, not a process id.
 
 ## Failure Matrix
 
@@ -140,6 +162,8 @@ These invariants describe boundaries that should remain true as the project evol
 | Successful capture | `TS.mkv` | written as `basic` | `0` |
 | Degraded capture after start | `TS.mkv.bad.mkv` | written as `bad` | non-zero |
 | Preflight failure | none | none | non-zero |
+| Another session is active | none | none | `1`; the active session is unchanged |
+| Recorder killed during capture | capture continues until stopped; its file remains | none | session is `interrupted` |
 | Minute and second ids both already used | earlier files unchanged | earlier files unchanged | `1` |
 | Both good and bad artifacts exist | both | none | `2` |
 | Metadata validation/write failure | media artifact remains | none | `1` |
@@ -171,7 +195,7 @@ Generated artifacts and local data volume details are omitted. The ignored runti
 Local ignored runtime directories:
   vlog/          durable recordings, metadata, and transcripts
   logs/          disposable capture logs
-  .privledger/   rebuildable SQLite index, thumbnails, and dev service state
+  .privledger/   rebuildable SQLite index, thumbnails, latest session, and dev service state
 ```
 ```
 

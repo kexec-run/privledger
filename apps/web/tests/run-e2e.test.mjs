@@ -45,7 +45,10 @@ test("inherited data and command overrides are replaced with workspace paths", (
     });
     assert.equal(env.PRIVLEDGER_ROOT, workspace.root);
     assert.equal(env.PRIVLEDGER_INDEX_DB, path.join(workspace.root, ".privledger", "privledger-index.sqlite"));
-    assert.match(env.PRIVLEDGER_RECORD_COMMAND, /fake-recorder\.mjs$/);
+    assert.equal(env.PRIVLEDGER_RECORD_COMMAND, `python3 ${path.join(workspace.root, "scripts", "privledger.py")}`);
+    for (const script of ["record-linux.sh", "record-mac.sh"]) {
+      assert.match(fs.readFileSync(path.join(workspace.root, "scripts", script), "utf8"), /fake media/);
+    }
     assert.equal(env.PRIVLEDGER_ENRICH_COMMAND, `python3 ${path.join(workspace.root, "scripts", "enrich.py")}`);
     assert.equal(env.PRIVLEDGER_TRANSCRIBE_COMMAND, `python3 ${path.join(workspace.root, "scripts", "transcript_batch.py")} transcribe --apply`);
   } finally {
@@ -155,9 +158,10 @@ for (const [signal, activeRecording] of [["SIGINT", false], ["SIGTERM", true]]) 
             signal: AbortSignal.timeout(500),
           });
           const { recorder } = await response.json();
-          if (recorder.state === "recording" && recorder.recentLogs.includes("fake-recorder: ready")) {
-            recorderPid = recorder.pid;
-            break;
+          if (recorder.state === "recording") {
+            const session = path.join(directory, roots[0], ".privledger", "recording-session.json");
+            recorderPid = JSON.parse(fs.readFileSync(session, "utf8")).capture_pid;
+            if (recorderPid) break;
           }
           assert.equal(child.exitCode, null, output);
           await delay(10);

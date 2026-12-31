@@ -168,7 +168,7 @@ export function buildApp(options: { config?: AppConfig; db?: Database } = {}) {
   app.get("/api/health", async () => ({ ok: true }));
 
   app.get("/api/status", async () => ({
-    recorder: getRecorderStatus(),
+    recorder: await getRecorderStatus(config),
     dbPath: config.dbPath,
     vlogDir: config.vlogDir,
   }));
@@ -343,12 +343,14 @@ export function buildApp(options: { config?: AppConfig; db?: Database } = {}) {
 
   app.post("/api/recordings/start", async (_request, reply) => {
     try {
-      return startRecording(config);
+      return await startRecording(config);
     } catch (error) {
       if (error instanceof Error && error.name === "ConflictError") {
         return reply.code(409).send({ error: error.message });
       }
-      throw error;
+      return reply.code(500).send({
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 

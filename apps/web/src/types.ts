@@ -65,13 +65,11 @@ export type Facets = {
 
 export type Status = {
   recorder: {
-    state: "idle" | "recording" | "stopping" | "last_error";
-    pid: number | null;
+    state: "idle" | "recording" | "saved" | "failed" | "interrupted";
+    session: string | null;
     startedAt: string | null;
-    lastExitCode: number | null;
-    lastError: string | null;
-    recentLogs: string[];
     recordingId: string | null;
+    reason: string | null;
   };
 };
 

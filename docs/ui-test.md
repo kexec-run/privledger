@@ -7,7 +7,7 @@ This document lists the current web UI surfaces and the browser checks to run wi
 | UI surface | Expected behavior | Playwright check |
 | --- | --- | --- |
 | Topbar / brand / status | Shows app name, recorder state, and global actions. | Load the app and assert `Privledger`, recorder status, `Record`, `Screenshot mode`, and `Refresh Index` render. Assert no dead `Open menu` button exists. |
-| Record button | Opens prepare mode without starting the recorder. | Click `Record`; assert `Prepare recording`, `Start recording`, `Cancel`, no timer, no `Stop recording`; check `/api/status` remains `idle`. |
+| Record button | Opens prepare mode without starting the recorder. | Click `Record`; assert `Prepare recording`, `Start recording`, `Cancel`, no timer, no `Stop recording`; check `/api/status` is not `recording`. |
 | Screenshot mode | Toggles privacy mode. | Click `Screenshot mode`; assert control text/state changes and privacy blur classes are applied to sensitive media/transcript surfaces when present. |
 | Refresh Index | Refreshes the SQLite-derived index and reloads UI data. | Click `Refresh Index`; assert no console errors and the calendar/list still render. |
 | Calendar month controls | Moves between months. | Click previous/next month; assert the month heading changes and the day grid updates. |
@@ -56,17 +56,18 @@ This document lists the current web UI surfaces and the browser checks to run wi
 4. `apps/web/e2e/recording-prepare.spec.ts`
    - `Record` opens prepare mode.
    - Prepare mode does not start the API recorder.
-   - `Cancel` closes with recorder still idle.
+   - `Cancel` closes without starting a recording.
    - Guide accordion expands/collapses without reordering.
 
 5. `apps/web/e2e/recording-fake-recorder.spec.ts`
-   - Uses fake recorder only.
+   - Runs the real `privledger.py`; only the capture script is fake.
    - `Start recording` calls API.
    - `Stop recording` opens session enrichment.
    - A recorder that fails to start shows its reason and never opens an earlier entry.
+   - A page opened during a recording can stop it.
    - A recorder that ends by itself opens the entry it saved.
    - Real camera is not touched.
-   - Test-created fake `vlog/e2e-fake-*.json` and `.mov` artifacts are deleted after the run and `/api/index/refresh` is called.
+   - Entries created by the fake capture are deleted after the run and `/api/index/refresh` is called.
 
 6. `apps/web/e2e/enrichment.spec.ts`
    - Opens enrichment form against a disposable fixture.
@@ -124,6 +125,6 @@ The real-recorder test is opt-in because it requires camera and microphone permi
 - Check API state through Playwright's request fixture or a shell request, rather than assuming `fetch` exists in browser evaluation.
 - The Playwright config starts isolated API/web services and does not reuse any existing listener.
 - Fixture-based UI specs pin the browser date to June 29, 2026; recorder specs keep the real clock.
-- The fake-recorder spec waits for its readiness marker before sending Stop.
+- The fake capture script replaces `record-linux.sh` and `record-mac.sh` in the test workspace.
 - Disposable metadata fixtures omit `custom` unless the copied custom schema enables it.
 - Collect browser console warnings/errors at the end of each flow.

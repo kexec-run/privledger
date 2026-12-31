@@ -84,9 +84,9 @@ export async function recorderState(request: APIRequestContext) {
 
 export async function ensureRecorderIdle(request: APIRequestContext) {
   const state = await recorderState(request);
-  if (state === "recording" || state === "stopping") {
+  if (state === "recording") {
     await request.post("/api/recordings/stop");
-    await expect.poll(() => recorderState(request), { timeout: 20_000 }).toBe("idle");
+    await expect.poll(() => recorderState(request), { timeout: 20_000 }).not.toBe("recording");
   }
 }
 
@@ -168,7 +168,7 @@ export function writeRecordingFixture(
 }
 
 export function cleanupRecordingFixture(id: string) {
-  for (const suffix of [".json", ".mov"]) {
+  for (const suffix of [".json", ".mov", ".mkv"]) {
     fs.rmSync(path.join(vlogDir, `${id}${suffix}`), { force: true });
   }
 }
@@ -189,12 +189,12 @@ export function readRecordingMetadata(id: string) {
 }
 
 export function cleanupFakeRecorderArtifacts() {
-  const marker = path.join(repoRoot, ".privledger", "e2e-last-fake-id");
-  if (!fs.existsSync(marker)) return null;
-  const id = fs.readFileSync(marker, "utf8").trim();
-  cleanupRecordingFixture(id);
+  const marker = path.join(repoRoot, ".privledger", "e2e-fake-ids");
+  if (!fs.existsSync(marker)) return;
+  for (const id of fs.readFileSync(marker, "utf8").trim().split("\n")) {
+    cleanupRecordingFixture(id);
+  }
   fs.rmSync(marker, { force: true });
-  return id;
 }
 
 function compactDate(date: string) {

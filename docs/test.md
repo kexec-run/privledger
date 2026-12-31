@@ -14,6 +14,9 @@ Source: `docs/arch.md` failure matrix and `docs/operations.md` macOS mock constr
 | Good and bad artifacts are mutually exclusive | Exactly one media artifact exists | Both `TS.mkv` and `TS.mkv.bad.mkv` exist | Both-artifacts case writes no metadata and exits `2` |
 | Sessions never share an id | Second session in a minute gets an id with seconds | Minute and second ids are both used | Earlier media and metadata are unchanged; the refused session writes nothing |
 | Linux stop waits for ffmpeg | ffmpeg finishes writing after SIGINT and exits cleanly | ffmpeg fails while finishing | Artifact is complete when the script exits; ffmpeg's own exit status decides good or bad |
+| A session has exactly one state | Outcome, or lock held, or neither gives `saved`/`failed`, `recording`, `interrupted` | Recorder is killed while capture continues | State stays `recording` until the capture ends, then `interrupted` |
+| One session at a time | First recorder holds the lock | Second recorder starts | Second exits `1`; the first session's file is unchanged |
+| A failed capture says why | Script writes its reason; no artifact exists | Script gives no reason | Session is `failed` with the script's reason, or a general one |
 | Metadata failure does not delete media | Media artifact exists; metadata write succeeds | Media artifact exists; metadata validation/write fails | Media remains; final `TS.json` is absent or unchanged |
 
 ## Metadata / Schema

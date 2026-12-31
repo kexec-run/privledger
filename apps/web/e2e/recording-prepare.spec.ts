@@ -18,11 +18,11 @@ test("record button opens prepare mode without starting recorder", async ({ page
   await expect(page.getByText("Recorder not started")).toBeVisible();
   await expect(page.getByTestId("start-recording-button")).toBeVisible();
   await expect(page.getByTestId("stop-recording-button")).toHaveCount(0);
-  await expect.poll(() => recorderState(request)).toBe("idle");
+  await expect.poll(() => recorderState(request)).not.toBe("recording");
 
   await page.getByTestId("cancel-recording-button").click();
   await expect(page.getByTestId("session-dialog")).toHaveCount(0);
-  await expect.poll(() => recorderState(request)).toBe("idle");
+  await expect.poll(() => recorderState(request)).not.toBe("recording");
 });
 
 test("guide accordion expands, collapses, and preserves ordering", async ({ page }) => {

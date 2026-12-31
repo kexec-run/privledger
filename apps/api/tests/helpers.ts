@@ -10,6 +10,7 @@ export function createTestContext() {
   const transcriptDir = path.join(vlogDir, "transcripts");
   fs.mkdirSync(transcriptDir, { recursive: true });
   fs.mkdirSync(path.join(repoRoot, "scripts"), { recursive: true });
+  copySessionOwner(repoRoot);
   const config = createConfig({
     repoRoot,
     vlogDir,
@@ -29,6 +30,50 @@ export function createTestContext() {
   });
   const db = openDatabase(config.dbPath);
   return { repoRoot, vlogDir, transcriptDir, config, db };
+}
+
+/** The real session code: a copy finds its data under the test's own root. */
+function copySessionOwner(repoRoot: string) {
+  const source = path.resolve(import.meta.dirname, "../../..");
+  for (const file of ["scripts/recording_session.py", "metadata", "schema_validation.py"]) {
+    fs.cpSync(path.join(source, file), path.join(repoRoot, file), { recursive: true });
+  }
+}
+
+/** A recorder that runs `body` with an open session and a `save(id)` function. */
+export function writeFakeRecorder(
+  repoRoot: string,
+  body: string[],
+  name = "fake-recorder.py",
+) {
+  const script = path.join(repoRoot, "scripts", name);
+  fs.writeFileSync(
+    script,
+    [
+      "import json, os, pathlib, signal, sys, time",
+      "from recording_session import RecordingSession, ROOT_DIR",
+      "session = RecordingSession(ROOT_DIR)",
+      "def save(ts):",
+      "    print('saving', flush=True)",
+      "    (ROOT_DIR / 'vlog' / f'{ts}.json').write_text(json.dumps({'id': ts, 'timestamp_utc': '2026-06-29T04:40:00Z', 'schema_version': 1, 'pipeline_version': '0.1.0', 'metadata_quality': 'basic', 'media_file': f'{ts}.mov', 'tags': []}))",
+      "    session.saved(ts)",
+      ...body,
+      "",
+    ].join("\n"),
+  );
+  return ["python3", script];
+}
+
+/** Body of a recorder that runs `onStop` when it is told to stop. */
+export function untilStopped(onStop: string) {
+  return [
+    "def stop(*_args):",
+    `    ${onStop}`,
+    "    sys.exit(0)",
+    "signal.signal(signal.SIGINT, stop)",
+    "session.capturing(os.getpid())",
+    "while True: time.sleep(0.05)",
+  ];
 }
 
 export function writeJson(pathname: string, payload: unknown) {

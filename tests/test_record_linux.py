@@ -1,5 +1,6 @@
 """Runs the real record-linux.sh with stand-ins for ffmpeg, ffprobe, and pactl."""
 
+import errno
 import os
 import shutil
 import signal
@@ -27,6 +28,8 @@ def stop(*_args):
     out.write_text("finalized")
     os._exit(int(os.environ["FAKE_FFMPEG_EXIT"]))
 signal.signal(signal.SIGINT, stop)
+if "FAKE_FFMPEG_OPEN_EXIT" in os.environ:
+    sys.exit(int(os.environ["FAKE_FFMPEG_OPEN_EXIT"]))
 out.write_text("partial")
 while True:
     time.sleep(0.05)
@@ -53,7 +56,7 @@ def recorder(tmp_path):
         path.write_text(body)
         path.chmod(0o755)
 
-    def start(ffmpeg_exit=0):
+    def start(ffmpeg_exit=0, **extra_env):
         return subprocess.Popen(
             ["bash", str(script)],
             env={
@@ -64,6 +67,8 @@ def recorder(tmp_path):
                 "AUDIO_SRC": "mock-source",
                 "VAAPI_DEV": "/dev/null",
                 "FAKE_FFMPEG_EXIT": str(ffmpeg_exit),
+                "FAILURE_REASON_FILE": str(tmp_path / "reason.txt"),
+                **extra_env,
             },
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -127,3 +132,30 @@ def test_existing_artifact_is_never_replaced(recorder, suffix):
     assert code == 1
     assert [path.name for path in vlog_dir.iterdir()] == [existing.name]
     assert existing.read_text() == "earlier session"
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "reason"),
+    [
+        (
+            {"FAKE_FFMPEG_OPEN_EXIT": str(256 - errno.EBUSY)},
+            "Camera is in use by another program",
+        ),
+        (
+            {"FAKE_FFMPEG_OPEN_EXIT": str(256 - errno.EIO)},
+            f"ffmpeg exit 251, see logs/{TIMESTAMP}-record.log",
+        ),
+        (
+            {"VIDEO_DEV": "/dev/no-such-camera"},
+            "Video device missing: /dev/no-such-camera",
+        ),
+    ],
+)
+def test_capture_that_never_started_says_why(recorder, tmp_path, extra_env, reason):
+    start, vlog_dir = recorder
+
+    code = start(**extra_env).wait(timeout=5)
+
+    assert code == 1
+    assert (tmp_path / "reason.txt").read_text().strip() == reason
+    assert list(vlog_dir.iterdir()) == []

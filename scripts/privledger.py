@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NoReturn
 
 from dotenv import load_dotenv
 
@@ -17,12 +18,26 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from metadata.check import check_invariants  # noqa: E402
 from metadata.writer import write_metadata_atomic  # noqa: E402
+from scripts.recording_session import RecordingSession, SessionActive  # noqa: E402
 
 CONFIG_ENV = ROOT_DIR / "config" / "env"
 SCHEMA_PATH = ROOT_DIR / "schemas" / "metadata.v1.schema.json"
 CUSTOM_SCHEMA_PATH = ROOT_DIR / "config" / "custom_schema.yaml"
 
 proc: subprocess.Popen | None = None
+
+
+class CaptureFailed(SystemExit):
+    """Ends the recorder. The reason becomes the session's outcome."""
+
+    def __init__(self, reason: str, code: int):
+        super().__init__(code)
+        self.reason = reason
+
+
+def fail(name: str, reason: str, code: int = 1, level: str = "ERROR") -> NoReturn:
+    print(f"[{name}] {level}: {reason}", file=sys.stderr)
+    raise CaptureFailed(reason, code)
 
 
 @dataclass(frozen=True)
@@ -70,11 +85,7 @@ def mac_config() -> RecorderConfig:
 
 def load_config_env(config: RecorderConfig) -> tuple[dict, str, str]:
     if not CONFIG_ENV.exists():
-        print(
-            f"[{config.name}] ERROR: config/env missing (copy from config/env.sample)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(config.name, "config/env missing (copy from config/env.sample)")
 
     load_dotenv(CONFIG_ENV)
 
@@ -82,25 +93,19 @@ def load_config_env(config: RecorderConfig) -> tuple[dict, str, str]:
     pipeline_version = os.getenv("PIPELINE_VERSION")
 
     if not schema_version or not pipeline_version:
-        print(f"[{config.name}] ERROR: missing required env values", file=sys.stderr)
-        sys.exit(1)
+        fail(config.name, "missing required env values")
 
     env = os.environ.copy()
     missing = [key for key in config.required_env_vars if not env.get(key)]
     if missing:
-        print(
-            f"[{config.name}] ERROR: missing required env vars: {', '.join(missing)}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(config.name, f"missing required env vars: {', '.join(missing)}")
 
     return env, schema_version, pipeline_version
 
 
 def load_schema(config: RecorderConfig) -> dict:
     if not SCHEMA_PATH.exists():
-        print(f"[{config.name}] ERROR: schema file missing", file=sys.stderr)
-        sys.exit(1)
+        fail(config.name, "schema file missing")
     return json.loads(SCHEMA_PATH.read_text())
 
 
@@ -119,8 +124,7 @@ def load_custom_schema():
             custom_enabled = False
             custom_fields = None
         except ValueError as e:
-            print(f"[privledger] ERROR: invalid custom schema: {e}", file=sys.stderr)
-            sys.exit(1)
+            fail("privledger", f"invalid custom schema: {e}")
 
     return custom_enabled, custom_fields
 
@@ -147,7 +151,6 @@ def detect_video_device_name(config: RecorderConfig, env: dict) -> str:
 
 def handle_signal(signum, frame):
     if proc and proc.poll() is None:
-        print("[privledger] Forwarding SIGINT to recorder...", flush=True)
         try:
             pgid = os.getpgid(proc.pid)
             os.killpg(pgid, signal.SIGINT)
@@ -174,11 +177,12 @@ def classify_artifact(config: RecorderConfig, timestamp: str):
     bad_exists = bad_path.exists()
 
     if good_exists and bad_exists:
-        print(
-            f"[{config.name}] FATAL: both good and bad artifacts exist - pipeline invariant violated",
-            file=sys.stderr,
+        fail(
+            config.name,
+            "both good and bad artifacts exist - pipeline invariant violated",
+            code=2,
+            level="FATAL",
         )
-        sys.exit(2)
 
     if not good_exists and not bad_exists:
         return None, None
@@ -205,6 +209,38 @@ def run_enrichment(metadata_path: Path):
 
 
 def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False):
+    try:
+        session = RecordingSession(ROOT_DIR)
+    except SessionActive as e:
+        # The session file belongs to the other recorder, so leave it alone.
+        fail(config.name, str(e))
+
+    try:
+        metadata_path, exit_code = capture_entry(config, session)
+    except CaptureFailed as failure:
+        session.failed(failure.reason)
+        raise
+    session.saved(metadata_path.stem)
+    print(f"[{config.name}] Metadata written -> {metadata_path.name}", flush=True)
+
+    if exit_code != 0:
+        print(
+            f"[{config.name}] Capture finished with bad artifact (exit {exit_code})",
+            file=sys.stderr,
+        )
+        sys.exit(exit_code)
+
+    if enrich_after_record:
+        run_enrichment(metadata_path)
+
+    print(f"[{config.name}] Capture finished cleanly.", flush=True)
+    sys.exit(0)
+
+
+def capture_entry(
+    config: RecorderConfig, session: RecordingSession
+) -> tuple[Path, int]:
+    """Capture one entry and write its metadata, or raise CaptureFailed."""
     global proc
 
     env, schema_version, pipeline_version = load_config_env(config)
@@ -212,23 +248,16 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
     custom_enabled, custom_fields = load_custom_schema()
 
     if not config.record_script.exists():
-        print(
-            f"[{config.name}] ERROR: {config.record_script.name} not found",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(config.name, f"{config.record_script.name} not found")
 
     now = datetime.now(timezone.utc)
     timestamp = allocate_session_id(now)
     if timestamp is None:
-        print(
-            f"[{config.name}] ERROR: a recording already exists for this second",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        fail(config.name, "a recording already exists for this second")
     timestamp_utc_iso = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     timestamp_local_iso = now.astimezone().replace(microsecond=0).isoformat()
     env["TIMESTAMP"] = timestamp
+    env["FAILURE_REASON_FILE"] = str(session.reason_path)
 
     print(f"[{config.name}] Starting capture at {timestamp}...", flush=True)
 
@@ -237,10 +266,13 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
             [str(config.record_script)],
             env=env,
             start_new_session=True,
+            # Capture that outlives this process still counts as recording.
+            pass_fds=(session.lock_fd,),
         )
 
         signal.signal(signal.SIGINT, handle_signal)
         signal.signal(signal.SIGTERM, handle_signal)
+        session.capturing(proc.pid)
 
         exit_code = proc.wait()
 
@@ -250,11 +282,12 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
 
     media_path, metadata_quality = classify_artifact(config, timestamp)
     if media_path is None:
-        print(
-            f"[{config.name}] ERROR: no media artifact found for {timestamp} - preflight or early failure",
-            file=sys.stderr,
+        fail(
+            config.name,
+            session.capture_reason()
+            or f"no media artifact found for {timestamp} - preflight or early failure",
+            code=exit_code if exit_code != 0 else 1,
         )
-        sys.exit(exit_code if exit_code != 0 else 1)
 
     metadata_path = ROOT_DIR / "vlog" / f"{timestamp}.json"
     optional_fields = {
@@ -272,7 +305,7 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
                 custom_fields,
             )
 
-        written = write_metadata_atomic(
+        write_metadata_atomic(
             output_path=metadata_path,
             entry_id=timestamp,
             timestamp_utc=timestamp_utc_iso,
@@ -283,26 +316,12 @@ def supervise_capture(config: RecorderConfig, enrich_after_record: bool = False)
             optional_fields=optional_fields,
             schema=schema,
         )
-        print(f"[{config.name}] Metadata written -> {written.name}", flush=True)
     except Exception as e:
-        print(f"[{config.name}] ERROR: metadata write failed: {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(config.name, f"metadata write failed: {e}")
 
     if metadata_quality == "bad" and exit_code == 0:
         exit_code = 1
-
-    if exit_code != 0:
-        print(
-            f"[{config.name}] Capture finished with bad artifact (exit {exit_code})",
-            file=sys.stderr,
-        )
-        sys.exit(exit_code)
-
-    if enrich_after_record:
-        run_enrichment(metadata_path)
-
-    print(f"[{config.name}] Capture finished cleanly.", flush=True)
-    sys.exit(0)
+    return metadata_path, exit_code
 
 
 def main():

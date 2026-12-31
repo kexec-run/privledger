@@ -52,11 +52,23 @@ LOG_FILE="${LOG_DIR}/${TIMESTAMP}-record.log"
 echo "[record] Starting capture at ${TIMESTAMP}" | tee -a "${LOG_FILE}"
 
 ###############################################################################
-# Helper: mark artifact without deleting
+# Helpers: report why capture failed; mark artifact without deleting
 ###############################################################################
+
+# The supervisor reads this to say why no video was saved.
+report_reason() {
+  printf '%s\n' "$1" > "${FAILURE_REASON_FILE:-/dev/null}"
+}
+
+fail() {
+  echo "[record] ERROR: $1" | tee -a "${LOG_FILE}"
+  report_reason "$1"
+  exit 1
+}
 
 finalize_bad() {
   local reason="$1"
+  report_reason "${reason}"
 
   echo "[record] Marking recording bad: ${reason}" | tee -a "${LOG_FILE}"
 
@@ -72,23 +84,19 @@ finalize_bad() {
 ###############################################################################
 
 if [[ ! -e "${VAAPI_DEV}" ]]; then
-  echo "[record] ERROR: VAAPI device missing: ${VAAPI_DEV}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "VAAPI device missing: ${VAAPI_DEV}"
 fi
 
 if [[ ! -e "${VIDEO_DEV}" ]]; then
-  echo "[record] ERROR: Video device missing: ${VIDEO_DEV}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "Video device missing: ${VIDEO_DEV}"
 fi
 
 if ! pactl list short sources | grep -q "${AUDIO_SRC}"; then
-  echo "[record] ERROR: Pulse source not found: ${AUDIO_SRC}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "Pulse source not found: ${AUDIO_SRC}"
 fi
 
 if [[ -f "${OUT_FILE}" || -f "${BAD_FILE}" ]]; then
-  echo "[record] ERROR: output artifact already exists for ${TIMESTAMP}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "output artifact already exists for ${TIMESTAMP}"
 fi
 
 ###############################################################################
@@ -126,8 +134,13 @@ set -e
 # Validate ffmpeg exit
 ###############################################################################
 
+# ffmpeg exits with the low byte of the negative errno: 240 is EBUSY.
+if [[ ${FF_EXIT} -eq 240 ]]; then
+  finalize_bad "Camera is in use by another program"
+fi
+
 if [[ ${FF_EXIT} -ne 0 && ${FF_EXIT} -ne 130 && ${FF_EXIT} -ne 255 ]]; then
-  finalize_bad "ffmpeg exit ${FF_EXIT}"
+  finalize_bad "ffmpeg exit ${FF_EXIT}, see logs/${TIMESTAMP}-record.log"
 fi
 
 ###############################################################################

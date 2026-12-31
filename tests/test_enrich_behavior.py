@@ -168,7 +168,7 @@ class TestEnrichmentContract:
         class FakePopen:
             pid = 12345
 
-            def __init__(self, _cmd, env, start_new_session):
+            def __init__(self, _cmd, env, start_new_session, pass_fds):
                 assert start_new_session is True
                 (vlog_dir / f"{env['TIMESTAMP']}.mkv").write_bytes(b"good media")
 

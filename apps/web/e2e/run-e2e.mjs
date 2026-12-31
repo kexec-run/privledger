@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = path.resolve(webDir, "../..");
+const fakeCapture = path.join(webDir, "e2e", "fixtures", "fake-capture.sh");
 const failureOutput = path.join(webDir, "test-results", "real-recorder-failures");
 
 export function createWorkspace({ root = sourceRoot, realRecorder = false } = {}) {
@@ -29,6 +30,12 @@ export function createWorkspace({ root = sourceRoot, realRecorder = false } = {}
       throw new Error(`Required test configuration is missing: ${envSource}`);
     }
     fs.copyFileSync(envSource, path.join(workspaceRoot, "config", "env"));
+    if (!realRecorder) {
+      // Replace capture itself, so no fake run can reach a camera.
+      for (const script of ["record-linux.sh", "record-mac.sh"]) {
+        fs.copyFileSync(fakeCapture, path.join(workspaceRoot, "scripts", script));
+      }
+    }
     fs.copyFileSync(
       path.join(root, "schema_validation.py"),
       path.join(workspaceRoot, "schema_validation.py"),
@@ -51,15 +58,13 @@ export function createWorkspace({ root = sourceRoot, realRecorder = false } = {}
 export function buildTestEnvironment(workspaceRoot, realRecorder, inherited = process.env) {
   const root = path.resolve(workspaceRoot);
   const python = process.env.PRIVLEDGER_E2E_PYTHON ?? "python3";
-  const fakeRecorder = path.join(webDir, "e2e", "fixtures", "fake-recorder.mjs");
   const env = {
     ...inherited,
     PRIVLEDGER_E2E_ROOT: root,
     PRIVLEDGER_ROOT: root,
     PRIVLEDGER_INDEX_DB: path.join(root, ".privledger", "privledger-index.sqlite"),
-    PRIVLEDGER_RECORD_COMMAND: realRecorder
-      ? `${python} ${path.join(root, "scripts", "privledger.py")}`
-      : `${process.execPath} ${fakeRecorder}`,
+    PRIVLEDGER_RECORD_COMMAND: `${python} ${path.join(root, "scripts", "privledger.py")}`,
+    PRIVLEDGER_SESSION_COMMAND: `${python} ${path.join(root, "scripts", "recording_session.py")}`,
     PRIVLEDGER_ENRICH_COMMAND: `${python} ${path.join(root, "scripts", "enrich.py")}`,
     PRIVLEDGER_TRANSCRIBE_COMMAND: `${python} ${path.join(root, "scripts", "transcript_batch.py")} transcribe --apply`,
     PRIVLEDGER_THUMBNAIL_COMMAND: "ffmpeg",
@@ -69,6 +74,9 @@ export function buildTestEnvironment(workspaceRoot, realRecorder, inherited = pr
   if (realRecorder) {
     const cameraBinary = path.join(sourceRoot, "tools", "avcam-cli", ".build", "release", "avcam-cli");
     if (fs.existsSync(cameraBinary)) env.AVCAM_CLI = cameraBinary;
+  } else {
+    // The sample configuration leaves these empty; the fake capture ignores them.
+    Object.assign(env, { VIDEO_DEV: "fake", AUDIO_SRC: "fake", VAAPI_DEV: "fake" });
   }
   return env;
 }

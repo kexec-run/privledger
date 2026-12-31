@@ -55,11 +55,23 @@ AVCAM_FPS="${AVCAM_FPS:-30}"
 AVCAM_FINALIZE_TIMEOUT="${AVCAM_FINALIZE_TIMEOUT:-5}"
 
 ###############################################################################
-# Helper: mark artifact without deleting
+# Helpers: report why capture failed; mark artifact without deleting
 ###############################################################################
+
+# The supervisor reads this to say why no video was saved.
+report_reason() {
+  printf '%s\n' "$1" > "${FAILURE_REASON_FILE:-/dev/null}"
+}
+
+fail() {
+  echo "[record-mac] ERROR: $1" | tee -a "${LOG_FILE}"
+  report_reason "$1"
+  exit 1
+}
 
 finalize_bad() {
   local reason="$1"
+  report_reason "${reason}"
 
   echo "[record-mac] Marking recording bad: ${reason}" | tee -a "${LOG_FILE}"
 
@@ -77,35 +89,29 @@ finalize_bad() {
 if [[ ! -x "${AVCAM_CLI}" ]]; then
   if [[ ! -f "${AVCAM_CLI_ROOT}/Package.swift" ]]; then
     echo "[record-mac] ERROR: avcam-cli missing or not executable: ${AVCAM_CLI}" | tee -a "${LOG_FILE}"
-    echo "[record-mac] ERROR: Swift package root not found: ${AVCAM_CLI_ROOT}" | tee -a "${LOG_FILE}"
-    exit 1
+    fail "Swift package root not found: ${AVCAM_CLI_ROOT}"
   fi
 
   if ! command -v swift >/dev/null 2>&1; then
-    echo "[record-mac] ERROR: avcam-cli missing and swift is not available to build it" | tee -a "${LOG_FILE}"
-    exit 1
+    fail "avcam-cli missing and swift is not available to build it"
   fi
 
   echo "[record-mac] Building avcam-cli with SwiftPM" | tee -a "${LOG_FILE}"
   if ! (cd "${AVCAM_CLI_ROOT}" && swift build -c release >> "${LOG_FILE}" 2>&1); then
-    echo "[record-mac] ERROR: failed to build avcam-cli" | tee -a "${LOG_FILE}"
-    exit 1
+    fail "failed to build avcam-cli"
   fi
 fi
 
 if [[ ! -x "${AVCAM_CLI}" ]]; then
-  echo "[record-mac] ERROR: avcam-cli build completed but binary is missing or not executable: ${AVCAM_CLI}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "avcam-cli build completed but binary is missing or not executable: ${AVCAM_CLI}"
 fi
 
 if ! command -v ffprobe >/dev/null 2>&1; then
-  echo "[record-mac] ERROR: ffprobe not found" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "ffprobe not found"
 fi
 
 if [[ -f "${OUT_FILE}" || -f "${BAD_FILE}" ]]; then
-  echo "[record-mac] ERROR: output artifact already exists for ${TIMESTAMP}" | tee -a "${LOG_FILE}"
-  exit 1
+  fail "output artifact already exists for ${TIMESTAMP}"
 fi
 
 ###############################################################################

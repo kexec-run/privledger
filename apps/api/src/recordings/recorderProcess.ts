@@ -1,94 +1,88 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
 import type { AppConfig } from "../config.js";
 import type { Database } from "../db/connection.js";
 import { refreshIndex } from "../indexer/scanVlog.js";
 
-type RecorderStateName = "idle" | "recording" | "stopping" | "last_error";
+const run = promisify(execFile);
 
-type RecorderState = {
-  state: RecorderStateName;
-  pid: number | null;
+/**
+ * The latest recording session, as recording_session.py classifies it.
+ *
+ * Nothing about a session is kept here: the recorder outlives this process.
+ */
+type RecorderSession = {
+  state: "idle" | "recording" | "saved" | "failed" | "interrupted";
+  /** Identifies one session; a new one replaces it. */
+  session: string | null;
   startedAt: string | null;
-  lastExitCode: number | null;
-  lastError: string | null;
-  recentLogs: string[];
-  /** Entry saved by the latest session, or null if it saved none. */
+  /** Entry this session saved, or null if it saved none. */
   recordingId: string | null;
+  /** Why the session saved nothing. */
+  reason: string | null;
 };
 
-const state: RecorderState = {
-  state: "idle",
-  pid: null,
-  startedAt: null,
-  lastExitCode: null,
-  lastError: null,
-  recentLogs: [],
-  recordingId: null,
-};
-
-let proc: ChildProcessWithoutNullStreams | null = null;
-
-function readLine(line: string): void {
-  if (!line) return;
-  state.recentLogs = [...state.recentLogs, line].slice(-100);
-
-  const written = line.match(/Metadata written -> ([^.]+)\.json/);
-  if (written) state.recordingId = written[1];
-
-  // The first error is the cause; later ones are its consequences.
-  const reported = line.match(/^\[[^\]]+\] ERROR: (.+)$/);
-  if (reported) state.lastError ??= reported[1];
+async function runSessionCommand(
+  config: AppConfig,
+  action: "status" | "stop",
+): Promise<RecorderSession> {
+  const [command, ...args] = config.sessionCommand;
+  const { stdout } = await run(command, [...args, action], { cwd: config.repoRoot });
+  const session = JSON.parse(stdout);
+  return {
+    state: session.state,
+    session: session.session,
+    startedAt: session.started_at,
+    recordingId: session.recording_id,
+    reason: session.reason,
+  };
 }
 
-export function getRecorderStatus(): RecorderState {
-  return { ...state, recentLogs: [...state.recentLogs] };
+export function getRecorderStatus(config: AppConfig): Promise<RecorderSession> {
+  return runSessionCommand(config, "status");
 }
 
-export function startRecording(config: AppConfig): RecorderState {
-  if (proc) {
+export async function startRecording(config: AppConfig): Promise<RecorderSession> {
+  const previous = await getRecorderStatus(config);
+  if (previous.state === "recording") {
     const error = new Error("recording already active");
     error.name = "ConflictError";
     throw error;
   }
 
+  // A file, not a pipe: the recorder keeps writing if this process goes away.
+  const outputPath = path.join(config.repoRoot, "logs", "recorder-output.log");
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const output = fs.openSync(outputPath, "w");
   const [command, ...args] = config.recordCommand;
   const child = spawn(command, args, {
     cwd: config.repoRoot,
     env: process.env,
     detached: true,
+    stdio: ["ignore", output, output],
   });
-  proc = child;
+  fs.closeSync(output);
+  child.unref();
 
-  state.state = "recording";
-  state.pid = child.pid ?? null;
-  state.startedAt = new Date().toISOString();
-  state.lastExitCode = null;
-  state.lastError = null;
-  state.recentLogs = [];
-  state.recordingId = null;
-
-  createInterface({ input: child.stdout }).on("line", readLine);
-  createInterface({ input: child.stderr }).on("line", readLine);
-  child.on("error", (error) => {
-    state.lastError ??= error.message;
+  let ended: string | null = null;
+  child.once("error", (error) => {
+    ended = error.message;
   });
-  // "close" rather than "exit": by then every output line has been read.
-  child.on("close", (code, signal) => {
-    const requestedStop = state.state === "stopping";
-    state.state = code === 0 || requestedStop ? "idle" : "last_error";
-    state.lastExitCode = code;
-    state.pid = null;
-    if (code !== 0) {
-      state.lastError ??=
-        code === null
-          ? `recorder was ended by ${signal}`
-          : `recorder exited with code ${code}`;
-    }
-    proc = null;
+  child.once("exit", (code, signal) => {
+    const lastLine = fs.readFileSync(outputPath, "utf8").trim().split("\n").at(-1);
+    ended = lastLine || `recorder ended with ${signal ?? `code ${code}`}`;
   });
 
-  return getRecorderStatus();
+  // The recorder puts its session on disk before it does anything else.
+  while (true) {
+    const reason = ended;
+    const current = await getRecorderStatus(config);
+    if (current.session !== previous.session) return current;
+    if (reason !== null) throw new Error(`recorder could not start: ${reason}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 /**
@@ -97,21 +91,7 @@ export function startRecording(config: AppConfig): RecorderState {
 export async function stopRecording(
   db: Database,
   config: AppConfig,
-): Promise<RecorderState & { refresh?: ReturnType<typeof refreshIndex> }> {
-  const child = proc;
-  if (child) {
-    const closed = new Promise<void>((resolve) => {
-      child.once("close", () => resolve());
-    });
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      state.state = "stopping";
-      process.kill(-child.pid, "SIGINT");
-    }
-    await closed;
-  } else if (!state.recordingId) {
-    return getRecorderStatus();
-  }
-
-  const refresh = refreshIndex(db, config);
-  return { ...getRecorderStatus(), refresh };
+): Promise<RecorderSession & { refresh: ReturnType<typeof refreshIndex> }> {
+  const session = await runSessionCommand(config, "stop");
+  return { ...session, refresh: refreshIndex(db, config) };
 }

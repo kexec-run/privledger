@@ -101,13 +101,6 @@ function savedNotice(recording: Recording, endedByItself: boolean): string | nul
     : null;
 }
 
-function failureNotice(recorder: Status["recorder"]): string {
-  if (!recorder.startedAt) {
-    return "The API restarted and lost track of this recording. The recorder may still be running.";
-  }
-  return recorder.lastError ?? "The recorder stopped without saving a recording.";
-}
-
 function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [calendar, setCalendar] = useState<CalendarDay[]>([]);
@@ -165,8 +158,8 @@ function App() {
   );
   const tags = facets?.tags ?? [];
   const privacyClass = screenshotMode ? "privacy-blur" : "";
-  const recorderState = status?.recorder.state ?? "idle";
-  const isRecordingActive = recorderState === "recording" || recorderState === "stopping";
+  const isRecordingActive = status?.recorder.state === "recording";
+  const recorderLabel = isRecordingActive ? "recording" : "idle";
   const sessionOpen = sessionPhase !== null || isRecordingActive;
   const activeSessionPhase =
     sessionPhase ?? (isRecordingActive ? "recording" : null);
@@ -239,7 +232,7 @@ function App() {
         .then((next) => {
           if (cancelled) return;
           setStatus(next);
-          if (next.recorder.state === "idle" || next.recorder.state === "last_error") {
+          if (next.recorder.state !== "recording") {
             void recordAction("stop", { endedByItself: true });
           }
         })
@@ -354,14 +347,15 @@ function App() {
       }
       await loadAll();
       if (action === "stop") {
-        setSessionNotice(failureNotice(result));
+        setSessionNotice(result.reason ?? "The recorder stopped without saving a recording.");
         setSessionPhase("failed");
       }
     } catch (caught) {
-      setError(String(caught));
       if (action === "start") {
-        setSessionPhase(null);
+        setSessionNotice(caught instanceof Error ? caught.message : String(caught));
+        setSessionPhase("failed");
       } else {
+        setError(String(caught));
         setSessionPhase("recording");
       }
     } finally {
@@ -522,9 +516,9 @@ function App() {
             <ShieldCheck size={30} />
           </div>
           <h1>Privledger</h1>
-          <span className={`status-pill ${status?.recorder.state ?? "idle"}`}>
+          <span className={`status-pill ${recorderLabel}`}>
             <Circle size={10} fill="currentColor" />
-            {status?.recorder.state ?? "Idle"}
+            {recorderLabel}
           </span>
         </div>
         <div className="topbar-actions">

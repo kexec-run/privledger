@@ -9,6 +9,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
 import privledger  # noqa: E402
+from recording_session import RecordingSession, read_session  # noqa: E402
 
 
 class FixedDateTime:
@@ -27,6 +28,7 @@ def run_supervisor(
     config=None,
     enrich_after_record=False,
     existing_files=(),
+    capture_reason=None,
 ):
     vlog_dir = tmp_path / "vlog"
     scripts_dir = tmp_path / "scripts"
@@ -55,9 +57,11 @@ def run_supervisor(
     class FakePopen:
         pid = 12345
 
-        def __init__(self, _cmd, env, start_new_session):
+        def __init__(self, _cmd, env, start_new_session, pass_fds):
             assert start_new_session is True
             ts = env["TIMESTAMP"]
+            if capture_reason:
+                Path(env["FAILURE_REASON_FILE"]).write_text(f"{capture_reason}\n")
             if artifact in {"good", "both"}:
                 (vlog_dir / f"{ts}{config.good_suffix}").write_bytes(b"good media")
             if artifact in {"bad", "both"}:
@@ -258,6 +262,63 @@ class TestSupervisorRecordingMatrix:
         assert code == 0
         assert data["media_file"] == "2026-05-24-0630.mov"
         assert data["metadata_quality"] == "basic"
+
+
+class TestSessionOutcome:
+    @pytest.mark.parametrize(
+        ("artifact", "capture_reason", "expected"),
+        [
+            ("good", None, ("saved", "2026-05-24-0630", None)),
+            ("bad", "too short", ("saved", "2026-05-24-0630", None)),
+            ("none", "camera busy", ("failed", None, "camera busy")),
+            ("none", None, ("failed", None, "no media artifact found")),
+            ("both", None, ("failed", None, "both good and bad artifacts")),
+        ],
+    )
+    def test_outcome_on_disk_follows_the_artifact(
+        self, monkeypatch, tmp_path, artifact, capture_reason, expected
+    ):
+        run_supervisor(
+            monkeypatch,
+            tmp_path,
+            artifact=artifact,
+            recorder_exit=0,
+            capture_reason=capture_reason,
+        )
+
+        session = read_session(tmp_path)
+        state, recording_id, reason = expected
+
+        assert (session["state"], session["recording_id"]) == (state, recording_id)
+        assert session["reason"] == reason or session["reason"].startswith(reason)
+
+    def test_failure_before_capture_is_an_outcome(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(privledger, "ROOT_DIR", tmp_path)
+        monkeypatch.setattr(privledger, "CONFIG_ENV", tmp_path / "config" / "env")
+
+        with pytest.raises(SystemExit) as exc:
+            privledger.supervise_capture(privledger.linux_config())
+
+        session = read_session(tmp_path)
+        assert exc.value.code == 1
+        assert session["state"] == "failed"
+        assert session["reason"].startswith("config/env missing")
+
+    def test_second_recorder_leaves_the_active_session_alone(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        active = RecordingSession(tmp_path)
+        before = read_session(tmp_path)
+        monkeypatch.setattr(privledger, "ROOT_DIR", tmp_path)
+
+        with pytest.raises(SystemExit) as exc:
+            privledger.supervise_capture(privledger.linux_config())
+
+        assert exc.value.code == 1
+        assert "a recording is already active" in capsys.readouterr().err
+        assert read_session(tmp_path) == before
+        assert before["state"] == "recording"
+        active.failed("test over")
 
 
 class TestSessionIdentity:
